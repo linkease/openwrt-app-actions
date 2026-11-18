@@ -31,7 +31,7 @@ gh run list --repo linkease/openwrt-app-actions --branch third --workflow main.y
 
 Codex 作者目前只验证了 OpenWrt 24.10.8 x86_64 / opkg；本仓库现有 `x64.env` 使用 **21.02.3 IPK SDK + 25.12.2 APK SDK**。这里接入的是这两套 SDK 的兼容性测试，不是复现作者的 24.10.8 构建。构建成功也不能代替在目标路由器上验证安装、页面和运行行为；APK 尤其需要单独验证。
 
-此处只选择 LuCI 包，其中文语言包由 LuCI 构建系统生成。不要填 `app-meta-codex-istore`：它的 Makefile 包含 `../../meta.mk`，需要 iStore 元数据仓库的布局，并不是可以直接交给 SDK 构建的普通包。完整仓库的 feed 扫描可能出现该元数据包缺少 `meta.mk` 的提示，需要与所选 LuCI 包的实际构建结果区分。
+此处只选择 LuCI 包，其中文语言包由 LuCI 构建系统生成。不要填 `app-meta-codex-istore`：它由 iStore 元数据仓库单独构建。源码中的 `Makefile.template` 仅供提交到该仓库使用，不作为当前 feed 的 SDK 包扫描。
 
 **第三方测试请显式填写包名和 target，不使用 `all`。** 现有 workflow 的 `applications=all` 会安装本地 `applications/` 及所有自定义 feeds 中的包，`target=all` 会展开四个架构。它们不表示“只构建第三方项目支持的包和架构”。
 
@@ -54,7 +54,7 @@ Codex 作者目前只验证了 OpenWrt 24.10.8 x86_64 / opkg；本仓库现有 `
 3. 在上表记录仓库、版本、实际编译包名和支持 target，然后按前面的方式触发 **Build IPKs**，Branch 始终选 `third`。
 4. 更新固定版本时，只修改该 feed 的 SHA 和上表。可以反复触发同一配置，无需复制源码或新增 workflow。
 
-`feeds/third.conf` 是对默认自定义 feed 列表的**完整替换**，不是追加文件，所以保留了 `nas`、`nas_luci`、`istore` 作为依赖来源，以及此前 `third` 使用的 `third_party`。SDK 自带的 base / LuCI feed 和本地 `applications/` 仍由 workflow 加载。新项目有额外依赖 feed 时，也应在这里登记。包名应避免与本地应用及其他 feeds 重复；同名包需要先明确优先级，不能假设追加的 feed 会覆盖已有包。
+`feeds/third.conf` 是对默认自定义 feed 列表的**完整替换**，不是追加文件，所以保留了 `nas`、`nas_luci`、`istore` 作为依赖来源，以及此前 `third` 使用的 `third_party`。SDK 自带的 base / packages / LuCI feed 和本地 `applications/` 仍由 workflow 加载；保留各 SDK 默认的分支和提交版本，提供 `curl`、GNU tar 等依赖。新项目有额外依赖 feed 时，也应在这里登记。包名应避免与本地应用及其他 feeds 重复；同名包需要先明确优先级，不能假设追加的 feed 会覆盖已有包。
 
 ## 与 main 的边界
 

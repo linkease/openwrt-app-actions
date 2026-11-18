@@ -94,10 +94,8 @@ jobs:
           find ${SDK_NAME}/target/linux -name 'modules.mk' | xargs -rn1 sed -i 's/ FILES:=/ XFILES:=/g' || true
           find ${SDK_NAME_APK}/target/linux -name 'modules.mk' | xargs -rn1 sed -i 's/ FILES:=/ XFILES:=/g' || true
           patch -d ${SDK_NAME_APK} -p1 -f -N -i ${{ github.workspace }}/apps/.github/workflows/ignore-ko-deps.patch
-          grep 'src-git base ' ${SDK_NAME}/feeds.conf.default > ${SDK_NAME}/feeds.conf
-          grep 'src-git luci ' ${SDK_NAME}/feeds.conf.default >> ${SDK_NAME}/feeds.conf
-          grep 'src-git --root=package base ' ${SDK_NAME_APK}/feeds.conf.default > ${SDK_NAME_APK}/feeds.conf
-          grep 'src-git luci ' ${SDK_NAME_APK}/feeds.conf.default >> ${SDK_NAME_APK}/feeds.conf
+          grep -E '^src-git( --root=package)? (base|packages|luci) ' ${SDK_NAME}/feeds.conf.default > ${SDK_NAME}/feeds.conf
+          grep -E '^src-git( --root=package)? (base|packages|luci) ' ${SDK_NAME_APK}/feeds.conf.default > ${SDK_NAME_APK}/feeds.conf
 
       - name: Write Config
         run: |
