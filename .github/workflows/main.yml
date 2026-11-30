@@ -78,7 +78,14 @@ jobs:
           # curl -fsSL https://raw.githubusercontent.com/P3TERX/dotfiles/master/.bashrc >> ~/.bashrc
 
       - name: Download SDK
-        run: wget ${SDK_URL}${SDK_NAME}.tar.xz && wget ${SDK_URL_APK}${SDK_NAME_APK}.tar.zst
+        run: |
+          # Retry transient HTTP failures (including 503) and bound each attempt.
+          curl --fail --location --retry 5 --retry-delay 5 --retry-connrefused \
+            --connect-timeout 30 --max-time 1800 \
+            --output "${SDK_NAME}.tar.xz" "${SDK_URL}${SDK_NAME}.tar.xz"
+          curl --fail --location --retry 5 --retry-delay 5 --retry-connrefused \
+            --connect-timeout 30 --max-time 1800 \
+            --output "${SDK_NAME_APK}.tar.zst" "${SDK_URL_APK}${SDK_NAME_APK}.tar.zst"
 
       - name: Unpack SDK
         run: |
