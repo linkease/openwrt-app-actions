@@ -12,6 +12,8 @@ if config_path == "" then
     config_path = conf_dir .. "/CrossDesk"
     path_note = translate("Not configured yet; showing the default candidate. Pick a data disk in the Config path field, then click Upgrade/Apply.")
 end
+local cert_prefix = util.trim(util.exec("uci -q get crossdesk.@main[0].cert_prefix"))
+if cert_prefix == "" then cert_prefix = "crossdesk.ssl" end
 -%>
 <div class="cbi-value">
     <label class="cbi-value-title"><%:Status%></label>
@@ -38,6 +40,8 @@ end
     <div class="cbi-value-field">
         <div><%:Client root certificate:%> <code><%=config_path%>/certs/api.crossdesk.cn_root.crt</code></div>
         <div><%:Import it into each client trust store; the generated certificate only covers the configured External IP.%></div>
+        <div><%:Certificate file names are fixed by the server; replace the contents with your own CA chain if needed.%></div>
+        <div><%:External certificate prefix:%> <code><%=cert_prefix%>.key</code> / <code><%=cert_prefix%>.crt</code></div>
         <div><%:Clients connect with WSS at%> <code><%=port%></code>.</div>
     </div>
 </div>

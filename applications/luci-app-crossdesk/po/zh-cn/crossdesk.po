@@ -43,14 +43,14 @@ msgstr "TURN 最大端口"
 msgid "External IP"
 msgstr "公网 IP"
 
-msgid "Auto-detected when empty; fill in the public IP for WAN access"
-msgstr "留空自动探测；需要从公网访问时填写公网 IP"
+msgid "Auto-detected when empty; supports IPv4 and IPv6 public addresses"
+msgstr "留空自动探测；支持 IPv4 与 IPv6 公网地址"
 
 msgid "Internal IP"
 msgstr "内网 IP"
 
-msgid "Coturn bind address, defaults to the LAN IP"
-msgstr "Coturn 绑定地址，默认使用 LAN IP"
+msgid "Coturn bind address (IPv4/IPv6); defaults to the LAN IP"
+msgstr "Coturn 绑定地址（IPv4/IPv6），默认使用 LAN IP"
 
 msgid "Server Image"
 msgstr "服务镜像"
@@ -90,6 +90,18 @@ msgstr "客户端根证书："
 
 msgid "Import it into each client trust store; the generated certificate only covers the configured External IP."
 msgstr "请导入各客户端系统信任库；自动生成的证书只覆盖所配置的公网 IP。"
+
+msgid "Certificate file names are fixed by the server; replace the contents with your own CA chain if needed."
+msgstr "证书文件名由服务端约定，如需可替换为自有 CA 证书链内容。"
+
+msgid "External certificate prefix:"
+msgstr "外部证书前缀："
+
+msgid "Certificate Prefix"
+msgstr "证书前缀"
+
+msgid "Prefix of an externally managed certificate (Lucky etc.); its .key/.crt are mapped onto the names CrossDesk requires."
+msgstr "外部证书（Lucky 等）的文件前缀；其 .key/.crt 会自动映射为 CrossDesk 需要的文件名。"
 
 msgid "Clients connect with WSS at"
 msgstr "客户端通过 WSS 连接端口"

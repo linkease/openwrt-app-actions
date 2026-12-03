@@ -48,7 +48,32 @@ load_config() {
   ADMIN_USERNAME=$(uci_get admin_username)
   ADMIN_PASSWORD=$(uci_get admin_password)
   CONFIG_DIR=$(uci_get config_path)
+  CERT_PREFIX=$(uci_get cert_prefix)
+  [ -n "$CERT_PREFIX" ] || CERT_PREFIX=crossdesk.ssl
   TZ=$(uci_get system.@system[0].zonename | sed 's/ /_/g')
+}
+
+# CrossDesk Server reads fixed file names (api.crossdesk.cn.key /
+# api.crossdesk.cn_bundle.crt). Map an externally managed certificate
+# (Lucky and similar tools) onto those names. Returns 0 when a certificate
+# was applied, 1 when the caller should fall back to the self-signed one.
+sync_certificates() {
+  local dir="$1" prefix="$2"
+  [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  if [ -s "$dir/$prefix.key" ] && [ -s "$dir/$prefix.crt" ]; then
+    cp -f "$dir/$prefix.key" "$dir/api.crossdesk.cn.key" || return 1
+    if [ -s "$dir/${prefix}_root_issuerCertificate.crt" ]; then
+      cat "$dir/$prefix.crt" "$dir/${prefix}_root_issuerCertificate.crt" \
+        > "$dir/api.crossdesk.cn_bundle.crt" || return 1
+    else
+      cp -f "$dir/$prefix.crt" "$dir/api.crossdesk.cn_bundle.crt" || return 1
+    fi
+    # Handed to clients for import; public CAs do not need it.
+    cp -f "$dir/$prefix.crt" "$dir/api.crossdesk.cn_root.crt" 2>/dev/null || true
+    log "applied external certificate ${prefix}.crt/.key"
+    return 0
+  fi
+  return 1
 }
 
 require_config_dir() {
@@ -78,6 +103,9 @@ ensure_secrets() {
   fi
 }
 
+# IPv6 literals contain ':'; used to pick Coturn argument shapes.
+is_ipv6() { case "$1" in *:*) return 0 ;; *) return 1 ;; esac; }
+
 ensure_ips() {
   if [ -z "$INTERNAL_IP" ]; then
     INTERNAL_IP=$(uci -q get network.lan.ipaddr 2>/dev/null || true)
@@ -88,7 +116,11 @@ ensure_ips() {
     log "detected internal IP: ${INTERNAL_IP}"
   fi
   if [ -z "$EXTERNAL_IP" ]; then
-    EXTERNAL_IP=$INTERNAL_IP
+    # Prefer a global IPv6 address (mobile broadband often exposes IPv6 only),
+    # then fall back to the internal address.
+    EXTERNAL_IP=$(ip -6 -o addr show scope global 2>/dev/null \
+      | awk '{print $4}' | cut -d/ -f1 | grep -v '^fe80' | head -n 1)
+    [ -n "$EXTERNAL_IP" ] || EXTERNAL_IP=$INTERNAL_IP
     uci_set external_ip "$EXTERNAL_IP"
     uci -q commit "$UCI_NS"
     log "external IP not set, using ${EXTERNAL_IP}; set the public IP for WAN access"
@@ -100,6 +132,8 @@ do_install() {
   require_config_dir || exit 1
   ensure_secrets
   ensure_ips
+  sync_certificates "$CONFIG_DIR/certs" "$CERT_PREFIX" \
+    || log "no external certificate found; the server will generate a self-signed one"
 
   log "pulling ${IMAGE_NAME}"
   docker pull "$IMAGE_NAME" || { log "docker pull ${IMAGE_NAME} failed"; exit 1; }
@@ -154,7 +188,12 @@ do_install() {
   set -- "$@" --listening-port="$COTURN_PORT"
   set -- "$@" --listening-ip="$INTERNAL_IP"
   set -- "$@" --relay-ip="$INTERNAL_IP"
-  set -- "$@" --external-ip="$EXTERNAL_IP/$INTERNAL_IP"
+  if is_ipv6 "$EXTERNAL_IP"; then
+    # No NAT mapping in a pure IPv6 deployment; advertise the address itself.
+    set -- "$@" --external-ip="$EXTERNAL_IP"
+  else
+    set -- "$@" --external-ip="$EXTERNAL_IP/$INTERNAL_IP"
+  fi
   set -- "$@" --min-port="$MIN_PORT"
   set -- "$@" --max-port="$MAX_PORT"
   set -- "$@" --fingerprint
@@ -186,6 +225,10 @@ do_rm() {
 
 do_status() {
   # Empty output means "not installed"; taskd.docker_map then shows Install.
+  # Also refresh the external certificate mapping so renewals are picked up
+  # whenever the page polls status.
+  load_config
+  sync_certificates "$CONFIG_DIR/certs" "$CERT_PREFIX" >/dev/null 2>&1 || true
   local s1 s2
   s1=$(docker ps --all -f "name=^/${SERVER_CT}$" --format '{{.State}}' 2>/dev/null)
   s2=$(docker ps --all -f "name=^/${COTURN_CT}$" --format '{{.State}}' 2>/dev/null)
@@ -224,12 +267,16 @@ case "$ACTION" in
     do_rm
   ;;
   "start")
+    load_config
+    sync_certificates "$CONFIG_DIR/certs" "$CERT_PREFIX" >/dev/null 2>&1 || true
     docker start "$SERVER_CT" "$COTURN_CT" >/dev/null 2>&1 || true
   ;;
   "stop")
     docker stop "$SERVER_CT" "$COTURN_CT" >/dev/null 2>&1 || true
   ;;
   "restart")
+    load_config
+    sync_certificates "$CONFIG_DIR/certs" "$CERT_PREFIX" >/dev/null 2>&1 || true
     docker restart "$SERVER_CT" "$COTURN_CT" >/dev/null 2>&1 || true
   ;;
   "status")

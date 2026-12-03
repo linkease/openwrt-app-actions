@@ -38,13 +38,13 @@ o.datatype = "port"
 
 o = s:option(Value, "external_ip", translate("External IP"))
 o.rmempty = true
-o.datatype = "ip4addr"
-o.placeholder = translate("Auto-detected when empty; fill in the public IP for WAN access")
+o.datatype = "string"
+o.placeholder = translate("Auto-detected when empty; supports IPv4 and IPv6 public addresses")
 
 o = s:option(Value, "internal_ip", translate("Internal IP"))
 o.rmempty = true
-o.datatype = "ip4addr"
-o.placeholder = translate("Coturn bind address, defaults to the LAN IP")
+o.datatype = "string"
+o.placeholder = translate("Coturn bind address (IPv4/IPv6); defaults to the LAN IP")
 
 o = s:option(Value, "image_name", translate("Server Image") .. "<b>*</b>")
 o.rmempty = false
@@ -64,6 +64,12 @@ for _, val in pairs(paths) do
 	o:value(val, val)
 end
 o.default = default_path
+
+o = s:option(Value, "cert_prefix", translate("Certificate Prefix"))
+o.rmempty = true
+o.datatype = "string"
+o.default = "crossdesk.ssl"
+o.description = translate("Prefix of an externally managed certificate (Lucky etc.); its .key/.crt are mapped onto the names CrossDesk requires.")
 
 o = s:option(Value, "admin_username", translate("Admin Username"))
 o.rmempty = true
