@@ -6,7 +6,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-runtime-installer
-PKG_VERSION:=1.0.18
+PKG_VERSION:=1.0.19
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=一叶秋枫 <https://github.com/HWYWL>
@@ -14,7 +14,7 @@ PKG_MAINTAINER:=一叶秋枫 <https://github.com/HWYWL>
 # 内置资产包（两个架构合计 ~3.4 MB）：打新版本时随 release 上传
 PKG_SOURCE:=runtime-installer-$(PKG_VERSION)-assets.tar.gz
 PKG_SOURCE_URL:=https://github.com/HWYWL/runtime-env/releases/download/v$(PKG_VERSION)
-PKG_HASH:=e469667c604060b3dde0b917de9102ffb784bf7bf23ebc9ad95c3af098d4a200
+PKG_HASH:=24194f8e51f3d0dbe410e13194f167f2c9f13134bd601d034966e307208b7a47
 
 PKG_BUILD_PARALLEL:=1
 
@@ -59,6 +59,7 @@ define Package/luci-app-runtime-installer/install
 	$(INSTALL_DIR) $(1)/usr/libexec/runtime-installer/assets \
 		$(1)/usr/libexec/runtime-installer/lib \
 		$(1)/usr/lib/lua/luci/controller \
+		$(1)/usr/lib/lua/luci/view/runtime-installer \
 		$(1)/usr/share/luci/menu.d \
 		$(1)/usr/share/rpcd/acl.d \
 		$(1)/www/luci-static/resources/view/runtime-installer \
@@ -68,6 +69,7 @@ define Package/luci-app-runtime-installer/install
 	$(INSTALL_DATA) ./files/usr/libexec/runtime-installer/versions.conf $(1)/usr/libexec/runtime-installer/
 	$(INSTALL_DATA) ./files/usr/libexec/runtime-installer/lib/libgcc_s.so.1.x86_64 $(1)/usr/libexec/runtime-installer/lib/
 	$(INSTALL_DATA) ./files/usr/lib/lua/luci/controller/runtime_installer.lua $(1)/usr/lib/lua/luci/controller/
+	$(INSTALL_DATA) ./files/usr/lib/lua/luci/view/runtime-installer/fallback.htm $(1)/usr/lib/lua/luci/view/runtime-installer/
 	$(INSTALL_DATA) ./files/usr/share/luci/menu.d/luci-app-runtime-installer.json $(1)/usr/share/luci/menu.d/
 	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/luci-app-runtime-installer.json $(1)/usr/share/rpcd/acl.d/
 	$(INSTALL_DATA) ./files/www/luci-static/resources/view/runtime-installer/main.js $(1)/www/luci-static/resources/view/runtime-installer/
@@ -98,7 +100,7 @@ rm -f /usr/share/luci/menu.d/luci-app-runtime-env.json \
 rm -rf /usr/libexec/runtime-env /www/luci-static/resources/view/runtime-env 2>/dev/null
 # ACL 与菜单变化后必须让 rpcd 重新加载，否则前端 fs.exec 会被拒绝
 /etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* >/dev/null 2>&1
+rm -rf /tmp/luci-indexcache /tmp/luci-indexcache.* >/dev/null 2>&1
 rm -rf /tmp/luci-modulecache >/dev/null 2>&1
 exit 0
 endef
@@ -107,7 +109,7 @@ define Package/luci-app-runtime-installer/postrm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT:-}" ] && exit 0
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true
-rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* >/dev/null 2>&1
+rm -rf /tmp/luci-indexcache /tmp/luci-indexcache.* >/dev/null 2>&1
 rm -rf /tmp/luci-modulecache >/dev/null 2>&1
 # 运行时本体放在数据盘（默认 <盘>/dev-env），卸载插件不删，避免误删用户环境
 exit 0
