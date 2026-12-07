@@ -48,6 +48,13 @@ endef
 define Build/Compile
 endef
 
+# 资产包内顶层是 assets/，显式解包以保证路径稳定（不依赖默认解包是否去顶层目录）
+define Build/Prepare
+	$(call Download,default)
+	$(INSTALL_DIR) $(PKG_BUILD_DIR)
+	$(TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
+endef
+
 define Package/luci-app-runtime-installer/install
 	$(INSTALL_DIR) $(1)/usr/libexec/runtime-installer/assets \
 		$(1)/usr/libexec/runtime-installer/lib \
