@@ -1,5 +1,10 @@
 # Openwrt-actions
 
+## PR HERE
+
+有插件则 PR 插件源码到这里：
+https://github.com/istoreos/istoreos-app-hub/tree/main/apps
+
 ## 使用步骤
 1. 选择actions标签，选择Build IPKs![image](https://user-images.githubusercontent.com/1214708/153843131-615197e2-4ff4-4c0b-b30a-372e1c513158.png)
 
