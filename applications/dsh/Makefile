@@ -18,7 +18,7 @@ define Package/dsh
 	CATEGORY:=Utilities
 	TITLE:=DeepSeek Harness Native and Docker integration
 	URL:=https://github.com/deepseek-ai/deepseek-harness
-	DEPENDS:=@(x86_64||aarch64) +ca-bundle +linkease-app-entry +lua +luci-lib-jsonc +luci-lib-nixio +curl +tar +jsonfilter +flock +coreutils-timeout +coreutils-stat
+	DEPENDS:=@(x86_64||aarch64) +ca-bundle +linkease-app-entry +lua +luci-lib-jsonc +luci-lib-nixio +curl +tar +jsonfilter +flock +coreutils +coreutils-timeout +coreutils-stat
 endef
 
 # Keep the existing file ownership in dsh so upgrading an installed Docker
