@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=dsh
 PKG_VERSION:=0.2.1
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 PKGARCH:=all
 
 include $(INCLUDE_DIR)/package.mk
@@ -84,7 +84,6 @@ if [ ! -e "$${legacy}" ] && [ ! -L "$${legacy}" ]; then
 	ln -s /usr/share/dsh/dsh-plugin.json "$${legacy}" || exit $$?
 fi
 if [ -z "$${IPKG_INSTROOT:-}" ]; then
-	/etc/uci-defaults/99-dsh-native || exit $$?
 	if [ -f /etc/dsh/package-was-running ]; then
 		/usr/libexec/istorec/dsh.sh switch "$$(uci -q get 'dsh.@main[0].backend')" || exit $$?
 		rm -f /etc/dsh/package-was-running
