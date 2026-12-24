@@ -13,7 +13,10 @@ PKG_BUILD_PARALLEL:=1
 PKG_BUILD_DEPENDS:=libcap
 
 include $(INCLUDE_DIR)/package.mk
+
+ifeq ($(CONFIG_USE_APK),y)
 include $(INCLUDE_DIR)/meson.mk
+endif
 
 define Package/bubblewrap
  SECTION:=utils
@@ -29,12 +32,32 @@ define Package/bubblewrap/description
  The kernel must support the namespace operations; KAIPlus probes actual startup.
 endef
 
+ifeq ($(CONFIG_USE_APK),y)
 MESON_ARGS += \
 	-Dman=disabled \
 	-Dtests=false \
 	-Dselinux=disabled \
 	-Dbash_completion=disabled \
 	-Dzsh_completion=disabled
+else
+# The OpenWrt 21.02 IPK SDK has no meson.mk. Build the same reviewed sources
+# against its staged static libcap, as in the qualified device candidate.
+define Build/Configure
+	printf '#define PACKAGE_STRING "bubblewrap 0.13.1"\n' >$(PKG_BUILD_DIR)/config.h
+endef
+
+define Build/Compile
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_CPPFLAGS) -D_GNU_SOURCE \
+		-I$(PKG_BUILD_DIR) -I$(STAGING_DIR)/usr/include \
+		$(addprefix $(PKG_BUILD_DIR)/,bubblewrap.c bind-mount.c network.c utils.c chroot_realpath.c safe_openat.c) \
+		$(STAGING_DIR)/usr/lib/libcap.a $(TARGET_LDFLAGS) -o $(PKG_BUILD_DIR)/bwrap
+endef
+
+define Build/Install
+	$(INSTALL_DIR) $(PKG_INSTALL_DIR)/usr/bin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bwrap $(PKG_INSTALL_DIR)/usr/bin/bwrap
+endef
+endif
 
 define Package/bubblewrap/install
 	$(INSTALL_DIR) $(1)/usr/bin $(1)/usr/share/licenses/bubblewrap
