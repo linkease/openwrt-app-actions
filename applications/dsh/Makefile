@@ -23,7 +23,8 @@ endef
 
 # Keep the existing file ownership in dsh so upgrading an installed Docker
 # deployment never removes its adapter before optional packages are selected.
-# These independently selectable packages own each runtime dependency closure.
+# The native package owns its runtime dependency closure. The Docker runtime
+# package has a separate recipe so native builds do not compile Docker.
 define Package/dsh-native
 	SECTION:=utils
 	CATEGORY:=Utilities
@@ -32,35 +33,14 @@ define Package/dsh-native
 	EXTRA_DEPENDS:=dsh (>=$(PKG_VERSION)-$(if $(CONFIG_USE_APK),r)$(PKG_RELEASE)), mise-runtime (>=0.1.1-$(if $(CONFIG_USE_APK),r)4), bubblewrap (>=0.13.1-$(if $(CONFIG_USE_APK),r)1)
 endef
 
-define Package/dsh-docker
-	SECTION:=utils
-	CATEGORY:=Utilities
-	TITLE:=DSH Docker runtime dependencies
-	DEPENDS:=+dsh +docker +dockerd
-	EXTRA_DEPENDS:=dsh (>=$(PKG_VERSION)-$(if $(CONFIG_USE_APK),r)$(PKG_RELEASE))
-endef
-
 define Package/dsh-native/install
 	$(INSTALL_DIR) $(1)/usr/share/dsh/backends
 	printf 'native\n' >$(1)/usr/share/dsh/backends/native
 endef
 
-define Package/dsh-docker/install
-	$(INSTALL_DIR) $(1)/usr/share/dsh/backends
-	printf 'docker\n' >$(1)/usr/share/dsh/backends/docker
-endef
-
 define Package/dsh-native/prerm
 #!/bin/sh
 if [ -z "$${IPKG_INSTROOT:-}" ] && [ "$${1:-}" != upgrade ] && [ "$$(/usr/libexec/istorec/dsh.sh backend)" = native ]; then
-	/usr/libexec/istorec/dsh.sh stop || exit $$?
-fi
-exit 0
-endef
-
-define Package/dsh-docker/prerm
-#!/bin/sh
-if [ -z "$${IPKG_INSTROOT:-}" ] && [ "$${1:-}" != upgrade ] && [ "$$(/usr/libexec/istorec/dsh.sh backend)" = docker ]; then
 	/usr/libexec/istorec/dsh.sh stop || exit $$?
 fi
 exit 0
@@ -144,4 +124,3 @@ endef
 
 $(eval $(call BuildPackage,dsh))
 $(eval $(call BuildPackage,dsh-native))
-$(eval $(call BuildPackage,dsh-docker))
