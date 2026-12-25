@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=quarkopen
 PKG_VERSION:=1.4.7
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=LyricsGod
 
@@ -40,34 +40,25 @@ endef
 
 define Package/quarkopen/postinst
 #!/bin/sh
-if [ -z "$${IPKG_INSTROOT}" ]; then
-	mkdir -p /etc/quarkopen
-	chmod 0700 /etc/quarkopen
+(
+	root="$${IPKG_INSTROOT:-}"
+	mkdir -p "$${root}/etc/quarkopen"
+	chmod 0700 "$${root}/etc/quarkopen"
+	[ -z "$${root}" ] || exit 0
 	rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
 	rm -rf /tmp/luci-modulecache 2>/dev/null
-	if /etc/init.d/quarkopen enabled 2>/dev/null; then
-		/etc/init.d/quarkopen start >/dev/null 2>&1 || true
-	fi
-fi
-exit 0
-endef
-
-define Package/quarkopen/prerm
-#!/bin/sh
-if [ -z "$${IPKG_INSTROOT:-}" ]; then
-	/etc/init.d/quarkopen stop >/dev/null 2>&1 || true
-	if [ "$${1:-}" != upgrade ]; then
-		/etc/init.d/quarkopen disable >/dev/null 2>&1 || true
-	fi
-fi
-exit 0
+	exit 0
+)
 endef
 
 define Package/quarkopen/postrm
 #!/bin/sh
-rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
-rm -rf /tmp/luci-modulecache 2>/dev/null
-exit 0
+(
+	[ -z "$${IPKG_INSTROOT:-}" ] || exit 0
+	rm -f /tmp/luci-indexcache /tmp/luci-indexcache.* 2>/dev/null
+	rm -rf /tmp/luci-modulecache 2>/dev/null
+	exit 0
+)
 endef
 
 define Build/Configure
@@ -77,9 +68,10 @@ define Build/Compile
 	$(MAKE) -C $(PKG_BUILD_DIR)/quarkopen/src \
 		CC="$(TARGET_CC)" \
 		AR="$(TARGET_AR)" \
-		STRIP="$(TARGET_STRIP)" \
+		STRIP="true" \
 		VERSION="$(PKG_VERSION)" \
-		ARCH_CFLAGS="$(TARGET_CFLAGS)" \
+		ARCH_CFLAGS="$(TARGET_CFLAGS) $(TARGET_CPPFLAGS)" \
+		LDFLAGS="$(TARGET_LDFLAGS)" \
 		all
 endef
 

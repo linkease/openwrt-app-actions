@@ -53,6 +53,20 @@ is_mounted() {
 	return 1
 }
 
+# 只认本插件的挂载来源和类型，不卸载其他磁盘或其他 FUSE。
+# 挂载点别名无法确认归属时拒绝操作，请配置 /proc/mounts 中的真实路径。
+is_our_mount() {
+	local esc
+	esc=$(printf '%s' "$1" | sed -e 's/\\/\\134/g' -e 's/ /\\040/g')
+	MP="$esc" awk '
+		$2 == ENVIRON["MP"] {
+			found=1
+			if ($1 != "quark-open" || ($3 != "fuse" && $3 != "fuse.quarkopen")) foreign=1
+		}
+		END { exit !(found && !foreign) }
+	' /proc/mounts 2>/dev/null
+}
+
 # 读 pidfile，返回纯数字 pid；没有或不是数字就失败
 read_pid() {
 	local pid
@@ -68,7 +82,10 @@ read_pid() {
 pid_alive() {
 	[ -n "$1" ] || return 1
 	[ -d "/proc/$1" ] || return 1
-	tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q 'quarkopen'
+	case "$(readlink "/proc/$1/exe" 2>/dev/null)" in
+		"$PROG"|"$PROG (deleted)") return 0 ;;
+		*) return 1 ;;
+	esac
 }
 
 # 内核 fuse 模块没加载时，/dev/fuse 不存在，先尝试加载
@@ -95,6 +112,10 @@ start_service() {
 	# 上一个实例可能还挂着（崩溃、procd 重拉、配置改动触发 reload），
 	# 先卸掉并等它真正消失，否则后端 run 会因为"已挂载"直接退出。
 	if is_mounted "$mp"; then
+		if ! is_our_mount "$mp"; then
+			logger -t quarkopen "拒绝卸载其他文件系统：$mp"
+			return 1
+		fi
 		logger -t quarkopen "$mp 已挂载，先卸载旧实例"
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null
 		i=0
@@ -128,6 +149,10 @@ stop_service() {
 
 	mp="$(mountpoint_path)"
 	if is_mounted "$mp"; then
+		if ! is_our_mount "$mp"; then
+			logger -t quarkopen "拒绝卸载其他文件系统：$mp"
+			return 1
+		fi
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null
 	fi
 
@@ -154,7 +179,7 @@ stop_service() {
 	done
 
 	# 还没走干净就强制收尾
-	if is_mounted "$mp"; then
+	if is_our_mount "$mp"; then
 		umount -l "$mp" 2>/dev/null
 	fi
 	pid="$(read_pid)"
