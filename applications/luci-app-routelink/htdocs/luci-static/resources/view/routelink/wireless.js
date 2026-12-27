@@ -3,6 +3,8 @@
 'require poll';
 'require ui';
 'require routelink.common as rl';
+'require routelink.cache as cache';
+'require routelink.table as tbl';
 
 /* Signal history ranges: the first one reads the in-memory samples of the last minutes. */
 var RANGES = [
@@ -15,6 +17,11 @@ var RANGES = [
 
 return view.extend({
 	load: function() {
+		var self = this;
+		return cache.check(rl, 'routelink.common', 2).then(function() { return self.loadData(); });
+	},
+
+	loadData: function() {
 		return Promise.all([
 			rl.info(),
 			L.resolveDefault(rl.devices(), []),
@@ -27,7 +34,7 @@ return view.extend({
 		var info = data[0], self = this;
 		this.byMac = {};
 		(data[1] || []).forEach(function(d) { self.byMac[d.mac] = d; });
-		this.state = { selected: null, range: 300, weakestFirst: true };
+		this.state = { selected: null, range: 300 };
 		this.clockOffset = 0; /* router clock minus browser clock: ranges must use the router's time */
 
 		if (info.modules.indexOf('wifi') < 0)
@@ -92,6 +99,11 @@ return view.extend({
 		return d ? (d.name || d.hostname || mac) : mac;
 	},
 
+	ipOf: function(mac) {
+		var d = this.byMac[mac];
+		return d && d.ipv4 && d.ipv4.length ? d.ipv4[0] : null;
+	},
+
 	markRange: function() {
 		var range = this.state.range;
 		this.rangeBar.querySelectorAll('button').forEach(function(b) {
@@ -105,64 +117,59 @@ return view.extend({
 			return;
 		this.clockOffset = st.ts - Math.floor(Date.now() / 1000);
 		var noiseOf = {};
-		this.ifaceBox.replaceChildren(E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('SSID')),
-				E('th', { 'class': 'th' }, _('Interface')),
-				E('th', { 'class': 'th' }, _('Channel')),
-				E('th', { 'class': 'th' }, _('Width')),
-				E('th', { 'class': 'th' }, _('Noise')),
-				E('th', { 'class': 'th' }, _('Stations'))
-			])
-		].concat(st.interfaces.length ? st.interfaces.map(function(i) {
-			noiseOf[i.ifname] = i.noise;
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, [ i.ssid || '-' ]),
-				E('td', { 'class': 'td' }, [ '%s (%s)'.format(i.ifname, i.phy) ]),
-				E('td', { 'class': 'td' }, '%d (%s, %d MHz)'.format(i.channel, rl.bandOf(i.freq), i.freq)),
-				E('td', { 'class': 'td' }, i.width ? i.width + ' MHz' : '-'),
-				E('td', { 'class': 'td' }, i.noise != null ? i.noise + ' dBm' : '-'),
-				E('td', { 'class': 'td' }, String(i.stations))
-			]);
-		}) : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No access point interface is up.'))) ])));
+		st.interfaces.forEach(function(i) { noiseOf[i.ifname] = i.noise; });
+		if (!this.ifaceTable)
+			this.ifaceTable = tbl.create({
+				id: 'wireless-interfaces',
+				empty: _('No access point interface is up.'),
+				columns: [
+					{ title: _('SSID'), value: function(i) { return i.ssid; }, render: function(i) { return [ i.ssid || '-' ]; } },
+					{ title: _('Interface'), value: function(i) { return i.ifname; }, render: function(i) { return [ '%s (%s)'.format(i.ifname, i.phy) ]; } },
+					{ title: _('Channel'), value: function(i) { return i.freq; }, render: function(i) {
+						return '%d (%s, %d MHz)'.format(i.channel, rl.bandOf(i.freq), i.freq);
+					} },
+					{ title: _('Width'), value: function(i) { return i.width; }, render: function(i) { return i.width ? i.width + ' MHz' : '-'; } },
+					{ title: _('Noise'), value: function(i) { return i.noise; }, render: function(i) { return i.noise != null ? i.noise + ' dBm' : '-'; } },
+					{ title: _('Stations'), desc: true, value: function(i) { return i.stations; }, render: function(i) { return String(i.stations); } }
+				]
+			});
+		this.ifaceTable.setRows(st.interfaces);
+		this.ifaceBox.replaceChildren(this.ifaceTable.node);
 
-		var list = st.stations.slice().sort(function(a, b) {
-			var x = a.signal != null ? a.signal : 1, y = b.signal != null ? b.signal : 1;
-			return self.state.weakestFirst ? x - y : y - x;
-		});
-		var sortHead = E('th', { 'class': 'th', style: 'cursor:pointer', click: function() {
-			self.state.weakestFirst = !self.state.weakestFirst;
-			self.renderStations(st);
-		} }, _('Signal') + (this.state.weakestFirst ? ' ▲' : ' ▼'));
-		var rows = list.map(function(s) {
-			var noise = s.noise != null ? s.noise : noiseOf[s.ifname];
-			var mode = [ s.mode ? s.mode.toUpperCase() : null, s.tx_mcs != null ? 'MCS ' + s.tx_mcs : null,
-				s.tx_nss ? s.tx_nss + 'x' : null, s.width ? s.width + ' MHz' : null ].filter(function(v) { return v; }).join(' · ');
-			var retry = s.tx_retries != null && s.tx_packets ? (s.tx_retries / (s.tx_retries + s.tx_packets) * 100).toFixed(1) + '%' : '-';
-			return E('tr', { 'class': 'tr', style: 'cursor:pointer' + (self.state.selected === s.mac ? ';font-weight:bold' : ''),
-				click: function() { self.select(s.mac); } }, [
-				E('td', { 'class': 'td' }, [ self.label(s.mac), E('br'), E('small', {}, [ s.mac ]) ]),
-				E('td', { 'class': 'td' }, rl.gradeBadge(s.signal, noise)),
-				E('td', { 'class': 'td' }, noise != null && s.signal != null ? (s.signal - noise) + ' dB' : '-'),
-				E('td', { 'class': 'td' }, [ '%s (%s)'.format(s.ifname, rl.bandOf(s.freq)) ]),
-				E('td', { 'class': 'td' }, '↓ %s / ↑ %s'.format(rl.formatKbit(s.tx_rate), rl.formatKbit(s.rx_rate))),
-				E('td', { 'class': 'td' }, [ mode || '-' ]),
-				E('td', { 'class': 'td' }, retry),
-				E('td', { 'class': 'td' }, rl.formatDuration(s.connected_sec))
-			]);
-		});
-		this.stationBox.replaceChildren(E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Device')),
-				sortHead,
-				E('th', { 'class': 'th' }, _('SNR')),
-				E('th', { 'class': 'th' }, _('Interface')),
-				E('th', { 'class': 'th' }, _('Rate (to / from device)')),
-				E('th', { 'class': 'th' }, _('Mode')),
-				E('th', { 'class': 'th' }, _('Retries')),
-				E('th', { 'class': 'th' }, _('Connected'))
-			])
-		].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No wireless stations connected.'))) ])));
+		var noise = function(s) { return s.noise != null ? s.noise : noiseOf[s.ifname]; };
+		var snr = function(s) { var n = noise(s); return n != null && s.signal != null ? s.signal - n : null; };
+		var retries = function(s) {
+			return s.tx_retries != null && s.tx_packets ? s.tx_retries / (s.tx_retries + s.tx_packets) * 100 : null;
+		};
+		if (!this.stationTable)
+			this.stationTable = tbl.create({
+				id: 'wireless-stations',
+				sort: [ 2, false ], /* weakest first */
+				empty: _('No wireless stations connected.'),
+				rowAttrs: function(s) {
+					return { style: 'cursor:pointer' + (self.state.selected === s.mac ? ';font-weight:bold' : ''), click: function() { self.select(s.mac); } };
+				},
+				columns: [
+					{ title: _('Device'), value: function(s) { var l = self.label(s.mac); return l === s.mac ? '\uffff' + l : l; }, render: function(s) {
+						return [ self.label(s.mac), E('br'), E('small', {}, [ s.mac ]) ];
+					} },
+					{ title: _('IP address'), value: function(s) { return tbl.ipKey(self.ipOf(s.mac)); }, render: function(s) { return [ self.ipOf(s.mac) || '-' ]; } },
+					{ title: _('Signal'), value: function(s) { return s.signal; }, render: function(s) { return rl.gradeBadge(s.signal, noise(s)); } },
+					{ title: _('SNR'), value: snr, render: function(s) { var v = snr(s); return v != null ? v + ' dB' : '-'; } },
+					{ title: _('Interface'), value: function(s) { return s.ifname; }, render: function(s) { return [ '%s (%s)'.format(s.ifname, rl.bandOf(s.freq)) ]; } },
+					{ title: _('Rate (to / from device)'), desc: true, value: function(s) { return s.tx_rate; }, render: function(s) {
+						return '↓ %s / ↑ %s'.format(rl.formatKbit(s.tx_rate), rl.formatKbit(s.rx_rate));
+					} },
+					{ title: _('Mode'), render: function(s) {
+						return [ [ s.mode ? s.mode.toUpperCase() : null, s.tx_mcs != null ? 'MCS ' + s.tx_mcs : null,
+							s.tx_nss ? s.tx_nss + 'x' : null, s.width ? s.width + ' MHz' : null ].filter(function(v) { return v; }).join(' · ') || '-' ];
+					} },
+					{ title: _('Retries'), desc: true, value: retries, render: function(s) { var v = retries(s); return v != null ? v.toFixed(1) + '%' : '-'; } },
+					{ title: _('Connected'), desc: true, value: function(s) { return s.connected_sec; }, render: function(s) { return rl.formatDuration(s.connected_sec); } }
+				]
+			});
+		this.stationTable.setRows(st.stations);
+		this.stationBox.replaceChildren(this.stationTable.node);
 	},
 
 	select: function(mac) {
@@ -197,38 +204,34 @@ return view.extend({
 	renderSurvey: function(sv) {
 		if (!sv)
 			return;
-		var busyCell = function(pct) {
-			if (pct == null)
-				return E('td', { 'class': 'td' }, '-');
-			var color = pct >= 70 ? '#d9534f' : pct >= 40 ? '#f39c12' : '#2e9e44';
-			return E('td', { 'class': 'td', style: 'min-width:140px' }, [ pct + '%', rl.bar(pct, 100, color) ]);
-		};
 		var rows = sv.radios.map(function(r) {
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, [ '%s (%s)'.format(r.phy, r.ifname) ]),
-				E('td', { 'class': 'td' }, '%d (%s, %d MHz)'.format(r.channel, rl.bandOf(r.freq), r.freq)),
-				E('td', { 'class': 'td' }, _('In use')),
-				E('td', { 'class': 'td' }, r.noise != null ? r.noise + ' dBm' : '-'),
-				busyCell(r.busy_pct)
-			]);
-		}).concat(sv.channels.slice().sort(function(a, b) { return a.freq - b.freq; }).map(function(c) {
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, [ c.phy ]),
-				E('td', { 'class': 'td' }, '%d (%s, %d MHz)'.format(c.channel, rl.bandOf(c.freq), c.freq)),
-				E('td', { 'class': 'td' }, _('Scanned')),
-				E('td', { 'class': 'td' }, c.noise != null ? c.noise + ' dBm' : '-'),
-				busyCell(c.busy_pct)
-			]);
+			return { phy: '%s (%s)'.format(r.phy, r.ifname), channel: r.channel, freq: r.freq, used: true, noise: r.noise, busy: r.busy_pct };
+		}).concat(sv.channels.map(function(c) {
+			return { phy: c.phy, channel: c.channel, freq: c.freq, used: false, noise: c.noise, busy: c.busy_pct };
 		}));
-		this.surveyBox.replaceChildren(E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Radio')),
-				E('th', { 'class': 'th' }, _('Channel')),
-				E('th', { 'class': 'th' }, _('Status')),
-				E('th', { 'class': 'th' }, _('Noise')),
-				E('th', { 'class': 'th' }, _('Busy'))
-			])
-		].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No channel data yet.'))) ])));
+		if (!this.surveyTable)
+			this.surveyTable = tbl.create({
+				id: 'wireless-survey',
+				sort: [ 1, false ],
+				empty: _('No channel data yet.'),
+				columns: [
+					{ title: _('Radio'), value: function(r) { return r.phy; }, render: function(r) { return [ r.phy ]; } },
+					{ title: _('Channel'), value: function(r) { return r.freq; }, render: function(r) {
+						return '%d (%s, %d MHz)'.format(r.channel, rl.bandOf(r.freq), r.freq);
+					} },
+					{ title: _('Status'), value: function(r) { return r.used ? 0 : 1; }, render: function(r) { return r.used ? _('In use') : _('Scanned'); } },
+					{ title: _('Noise'), value: function(r) { return r.noise; }, render: function(r) { return r.noise != null ? r.noise + ' dBm' : '-'; } },
+					{ title: _('Busy'), desc: true, value: function(r) { return r.busy; }, attrs: { 'class': 'td left', style: 'min-width:140px' },
+						render: function(r) {
+							if (r.busy == null)
+								return '-';
+							var color = r.busy >= 70 ? '#d9534f' : r.busy >= 40 ? '#f39c12' : '#2e9e44';
+							return [ r.busy + '%', rl.bar(r.busy, 100, color) ];
+						} }
+				]
+			});
+		this.surveyTable.setRows(rows);
+		this.surveyBox.replaceChildren(this.surveyTable.node);
 	},
 
 	handleSaveApply: null,

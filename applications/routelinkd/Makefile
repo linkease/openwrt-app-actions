@@ -1,12 +1,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=routelinkd
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.1.1
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=https://github.com/tsix2019/RouteLink/releases/download/agent-v$(PKG_VERSION)
-PKG_HASH:=83c1b67e162ec650e87fe28442679570fc570b3bb6169ddd680981abcd088707
+PKG_HASH:=cb2c1e44fd7092e0247680a27b1287918699a5ba9c063db19208c28d015de8ff
 
 PKG_MAINTAINER:=Yongjun Tang <tsix2019@gmail.com>
 PKG_LICENSE:=MIT
@@ -21,7 +21,7 @@ define Package/routelinkd
   TITLE:=Per-device traffic, wireless, latency and limits daemon
   URL:=https://github.com/tsix2019/RouteLink
   DEPENDS:=+libubox +libubus +libuci +libblobmsg-json +libjson-c +libmnl \
-	+kmod-nf-conntrack-netlink +uclient-fetch +tc-tiny +kmod-sched-core \
+	+kmod-nf-conntrack-netlink +uclient-fetch +tc +kmod-sched-core \
 	+kmod-sched-flower +kmod-ifb +ca-bundle
 endef
 
@@ -31,8 +31,9 @@ define Package/routelinkd/description
   of wireless stations (nl80211), the latency to probe targets with an
   outage log, and runs router-side speed tests (uclient-fetch). Sets
   per-device speed limits (tc) and data quotas (nftables), logs DNS answers
-  and where devices go, and sends push messages. Serves everything over
-  ubus (object "routelink") for LuCI and the RouteLink app.
+  and where devices go, sends push messages, and publishes the router and
+  its devices to Home Assistant over MQTT with discovery. Serves everything
+  over ubus (object "routelink") for LuCI and the RouteLink app.
 endef
 
 define Package/routelinkd/conffiles

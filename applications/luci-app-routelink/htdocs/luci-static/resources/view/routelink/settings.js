@@ -4,11 +4,17 @@
 'require uci';
 'require ui';
 'require routelink.common as rl';
+'require routelink.cache as cache';
 
 var DEFAULT_TARGETS = [ '223.5.5.5', '119.29.29.29', '1.1.1.1' ];
 
 return view.extend({
 	load: function() {
+		var self = this;
+		return cache.check(rl, 'routelink.common', 2).then(function() { return self.loadData(); });
+	},
+
+	loadData: function() {
 		return Promise.all([ L.resolveDefault(rl.info(), null), uci.load('routelink') ]).then(function(r) {
 			/* a configuration kept from 0.1 has no probe or speedtest section: the defaults go in on save */
 			if (!uci.get('routelink', 'probe')) {
@@ -184,6 +190,26 @@ return view.extend({
 				])
 			]);
 			node.appendChild(data);
+
+			var link = function(href, text) {
+				return E('a', { 'href': href, 'target': '_blank', 'rel': 'noopener noreferrer' }, text);
+			};
+			node.appendChild(E('div', { 'class': 'cbi-section' }, [
+				E('h3', _('About')),
+				E('p', _('RouteLink is free software under the MIT license.')),
+				E('table', { 'class': 'table' }, [
+					E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '25%' }, _('Author')),
+						E('td', { 'class': 'td left' }, 'Yongjun Tang') ]),
+					E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, 'GitHub'),
+						E('td', { 'class': 'td left' }, link('https://github.com/tsix2019', 'github.com/tsix2019')) ]),
+					E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Email')),
+						E('td', { 'class': 'td left' }, link('mailto:tsix2019@gmail.com', 'tsix2019@gmail.com')) ]),
+					E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Project')),
+						E('td', { 'class': 'td left' }, link('https://github.com/tsix2019/RouteLink', 'github.com/tsix2019/RouteLink')) ]),
+					E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, _('Report a problem')),
+						E('td', { 'class': 'td left' }, link('https://github.com/tsix2019/RouteLink/issues', 'github.com/tsix2019/RouteLink/issues')) ])
+				])
+			]));
 			return node;
 		});
 	}

@@ -2,6 +2,8 @@
 'require baseclass';
 'require rpc';
 'require ui';
+'require routelink.chart as charts';
+'require routelink.table as tbl';
 
 /* ubus object "routelink" (API 1) and helpers shared by the RouteLink views. */
 
@@ -36,18 +38,10 @@ var callDestinations = rpc.declare({
 var callDns = rpc.declare({ object: 'routelink', method: 'dns', params: [ 'mac', 'start', 'end', 'q', 'limit', 'offset' ] });
 var callNotifyTest = rpc.declare({ object: 'routelink', method: 'notify_test', params: [ 'section' ] });
 var callNotifyStatus = rpc.declare({ object: 'routelink', method: 'notify_status' });
+var callMqttStatus = rpc.declare({ object: 'routelink', method: 'mqtt_status' });
 var callReset = rpc.declare({ object: 'routelink', method: 'reset', params: [ 'scope' ] });
 var callCommit = rpc.declare({ object: 'routelink', method: 'commit' });
 var callInit = rpc.declare({ object: 'rc', method: 'init', params: [ 'name', 'action' ] });
-
-var SVG = 'http://www.w3.org/2000/svg';
-
-function svg(tag, attrs) {
-	var el = document.createElementNS(SVG, tag);
-	for (var k in attrs)
-		el.setAttribute(k, attrs[k]);
-	return el;
-}
 
 function startOfDay(d) {
 	return new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -57,7 +51,7 @@ function secs(d) {
 	return Math.floor(d.getTime() / 1000);
 }
 
-/* Same presets as the app (src/features/traffic/timeRange.ts), in the browser's time zone. */
+/* Same presets as the app, in the browser's time zone. */
 var PRESETS = [
 	[ 'lastHour', _('Last hour') ],
 	[ 'today', _('Today') ],
@@ -132,68 +126,91 @@ function deviceLabel(d) {
 	return d.name || d.hostname || d.mac;
 }
 
+/* A rate on an axis: round values without a needless ".0" ("2 Mbit/s", "250 kbit/s"). */
+function formatRateTick(bytesPerSec) {
+	var bits = (bytesPerSec || 0) * 8, units = [ 'bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s' ], i = 0;
+	if (!bits)
+		return '0';
+	while (bits >= 1000 && i < units.length - 1) {
+		bits /= 1000;
+		i++;
+	}
+	return +bits.toFixed(bits < 10 ? 2 : 1) + ' ' + units[i];
+}
+
+var RX_COLOR = '#3d8bfd', TX_COLOR = '#f59e0b';
+
+/* The x position (0..1) of time t in [t0, t1]. */
+function frac(t, t0, t1) {
+	return Math.max(0, Math.min(1, (t - t0) / Math.max(1, t1 - t0)));
+}
+
 /*
- * Download/upload area chart. points: [ [ts, rx, tx] ] with null for missing data (drawn as a gap).
- * Values are bytes per point; the y axis shows the average rate over the step.
+ * Download/upload chart. points: [ [ts, rx, tx] ] with null for missing data (drawn as a gap). Values are
+ * bytes per point; the y axis shows the average rate over the step. opts: { domain: [ t0, t1 ] (default: the
+ * points), values: [ rx text, tx text ] shown in the legend }.
  */
-function chart(points, step, height) {
-	var width = 800, h = height || 160, pad = 28;
-	var root = svg('svg', { viewBox: '0 0 ' + width + ' ' + (h + pad), width: '100%', preserveAspectRatio: 'none',
-		style: 'max-height:' + (h + pad) + 'px' });
-	var max = 1;
+function chart(points, step, height, opts) {
+	opts = opts || {};
+	step = step || 1;
+	var h = height || 160, W = charts.W;
+	var t0 = opts.domain ? opts.domain[0] : points.length ? points[0][0] : 0;
+	var t1 = opts.domain ? opts.domain[1] : points.length > 1 ? points[points.length - 1][0] : t0 + step;
+	var max = 0;
 	points.forEach(function(p) {
 		if (p[1] != null)
-			max = Math.max(max, p[1], p[2]);
+			max = Math.max(max, p[1], p[2] || 0);
 	});
-	var n = Math.max(points.length, 2);
-	var x = function(i) { return i * width / (n - 1); };
-	var y = function(v) { return h - v / max * (h - 8); };
+	var scale = charts.niceScale(max / step * 8, 4); /* round values in bit/s */
+	var x = function(t) { return frac(t, t0, t1) * W; };
+	var y = function(v) { return h - Math.min(v / step * 8, scale.top) / scale.top * h; };
+	var ticks = charts.timeTicks(t0, t1, 6).map(function(k) { return { f: frac(k.t, t0, t1), label: k.label }; });
 
-	[ [ 1, '#2f7ef6' ], [ 2, '#f39c12' ] ].forEach(function(series) {
-		var d = '', open = false, first = 0;
-		points.forEach(function(p, i) {
-			if (p[series[0]] == null) {
-				if (open)
-					d += 'L' + x(i - 1) + ',' + h + 'L' + x(first) + ',' + h + 'Z';
-				open = false;
-				return;
-			}
-			if (!open) {
-				d += 'M' + x(i) + ',' + y(p[series[0]]);
-				first = i;
-				open = true;
-			} else {
-				d += 'L' + x(i) + ',' + y(p[series[0]]);
-			}
-		});
-		if (open)
-			d += 'L' + x(points.length - 1) + ',' + h + 'L' + x(first) + ',' + h + 'Z';
-		root.appendChild(svg('path', { d: d, fill: series[1], 'fill-opacity': '0.25', stroke: series[1], 'stroke-width': '1.5' }));
-	});
-
-	points.forEach(function(p, i) {
+	var root = charts.plot(h);
+	charts.vLines(root, h, ticks.map(function(k) { return k.f; }));
+	charts.gridLines(root, h, scale.ticks.map(function(v) { return v / scale.top; }));
+	points.forEach(function(p) {
 		if (p[1] == null)
-			root.appendChild(svg('rect', { x: x(i) - width / n / 2, y: 0, width: width / n, height: h,
-				fill: '#888', 'fill-opacity': '0.12' }));
+			root.appendChild(charts.svg('rect', { x: x(p[0] - step / 2), y: 0, width: Math.max(1, step / Math.max(1, t1 - t0) * W),
+				height: h, fill: 'currentColor', 'fill-opacity': '0.06' }));
+	});
+	var series = [ [ 1, RX_COLOR ], [ 2, TX_COLOR ] ].map(function(s) {
+		return { color: s[1], runs: charts.runs(points.map(function(p) {
+			return p[1] == null ? null : [ x(p[0]), y(p[s[0]] || 0) ];
+		})) };
+	});
+	/* both areas under both lines, so neither line hides behind the other's fill */
+	series.forEach(function(s) {
+		var fill = charts.gradient(root, s.color, '0.30', '0.02');
+		s.runs.forEach(function(r) {
+			if (r.length > 1)
+				root.appendChild(charts.svg('path', { d: charts.areaPath(r, h), fill: fill }));
+		});
+	});
+	series.forEach(function(s) {
+		s.runs.forEach(function(r) {
+			if (r.length > 1)
+				root.appendChild(charts.stroke('path', { d: charts.linePath(r), stroke: s.color,
+					'stroke-linejoin': 'round' }, 2));
+		});
 	});
 
-	var label = svg('text', { x: 4, y: 12, 'font-size': '11', fill: '#888' });
-	label.textContent = formatRate(max / (step || 1));
-	root.appendChild(label);
-	[ 0, Math.floor((points.length - 1) / 2), points.length - 1 ].forEach(function(i, k) {
-		if (!points[i])
-			return;
-		var t = svg('text', { x: x(i), y: h + 18, 'font-size': '11', fill: '#888',
-			'text-anchor': k === 0 ? 'start' : k === 1 ? 'middle' : 'end' });
-		t.textContent = formatTime(points[i][0], step < 86400 ? (points[points.length - 1][0] - points[0][0] > 86400) : true);
-		root.appendChild(t);
+	var values = opts.values || [];
+	return charts.frame({
+		panes: [ { height: h, plot: root, y: scale.ticks.map(function(v) {
+			return { f: v / scale.top, label: formatRateTick(v / 8) };
+		}) } ],
+		x: ticks,
+		legend: [
+			{ color: RX_COLOR, label: '↓ ' + _('Download'), value: values[0] },
+			{ color: TX_COLOR, label: '↑ ' + _('Upload'), value: values[1] }
+		]
 	});
-	return root;
 }
 
 /* ---- wireless ---- */
 
-/* Signal grades of the app (design §17.1): >= -60 dBm excellent, >= -70 good, >= -80 fair, else poor;
+/* Signal grades: >= -60 dBm excellent, >= -70 good, >= -80 fair, else poor;
  * a signal-to-noise ratio under 20 dB costs a grade. */
 var GRADES = [
 	[ _('Excellent'), '#2e9e44' ],
@@ -240,63 +257,51 @@ function formatDuration(sec) {
 
 /*
  * Signal history line chart. points: [ [ts, avg, min, ...] ] from the signal method, null for no data
- * (drawn as a gap). Bands at -60/-70/-80 dBm show the grades.
+ * (drawn as a gap). Dashed lines at -60/-70/-80 dBm in the grade colours mark the grades.
  */
 function signalChart(points, height) {
-	var width = 800, h = height || 160, pad = 28, top = -10, bottom = -100;
-	var root = svg('svg', { viewBox: '0 0 ' + width + ' ' + (h + pad), width: '100%', preserveAspectRatio: 'none',
-		style: 'max-height:' + (h + pad) + 'px' });
-	var n = Math.max(points.length, 2);
-	var x = function(i) { return i * width / (n - 1); };
-	var y = function(v) { return (top - Math.max(bottom, Math.min(top, v))) / (top - bottom) * h; };
-
+	var h = height || 160, top = -10, bottom = -100, W = charts.W;
+	var t0 = points.length ? points[0][0] : 0, t1 = points.length > 1 ? points[points.length - 1][0] : t0 + 60;
+	var f = function(v) { return (Math.max(bottom, Math.min(top, v)) - bottom) / (top - bottom); };
+	var x = function(t) { return frac(t, t0, t1) * W; };
+	var y = function(v) { return (1 - f(v)) * h; };
+	var ticks = charts.timeTicks(t0, t1, 6).map(function(k) { return { f: frac(k.t, t0, t1), label: k.label }; });
+	var root = charts.plot(h);
+	charts.vLines(root, h, ticks.map(function(k) { return k.f; }));
+	charts.gridLines(root, h, [ 0, f(-20), f(-40) ]);
 	[ [ -60, 0 ], [ -70, 1 ], [ -80, 2 ] ].forEach(function(l) {
-		root.appendChild(svg('line', { x1: 0, x2: width, y1: y(l[0]), y2: y(l[0]), stroke: GRADES[l[1]][1],
-			'stroke-opacity': '0.5', 'stroke-dasharray': '4 4' }));
-		var t = svg('text', { x: width - 4, y: y(l[0]) - 2, 'font-size': '10', fill: '#888', 'text-anchor': 'end' });
-		t.textContent = l[0] + ' dBm';
-		root.appendChild(t);
+		root.appendChild(charts.stroke('line', { x1: 0, x2: W, y1: y(l[0]), y2: y(l[0]), stroke: GRADES[l[1]][1],
+			'stroke-opacity': '0.7', 'stroke-dasharray': '4 4' }));
 	});
-
-	[ [ 2, '#2f7ef6', '1', '0.45' ], [ 1, '#2f7ef6', '2', '1' ] ].forEach(function(series) {
-		var d = '', open = false;
-		points.forEach(function(p, i) {
-			if (p[series[0]] == null) {
-				open = false;
-				return;
-			}
-			d += (open ? 'L' : 'M') + x(i) + ',' + y(p[series[0]]);
-			open = true;
-		});
-		root.appendChild(svg('path', { d: d, fill: 'none', stroke: series[1], 'stroke-width': series[2],
-			'stroke-opacity': series[3] }));
-	});
-
-	points.forEach(function(p, i) {
+	var step = points.length > 1 ? (t1 - t0) / (points.length - 1) : 60;
+	points.forEach(function(p) {
 		if (p[1] == null)
-			root.appendChild(svg('rect', { x: x(i) - width / n / 2, y: 0, width: width / n, height: h,
-				fill: '#888', 'fill-opacity': '0.12' }));
+			root.appendChild(charts.svg('rect', { x: x(p[0] - step / 2), y: 0, width: Math.max(1, step / Math.max(1, t1 - t0) * W),
+				height: h, fill: 'currentColor', 'fill-opacity': '0.06' }));
 	});
-
-	[ 0, Math.floor((points.length - 1) / 2), points.length - 1 ].forEach(function(i, k) {
-		if (!points[i])
-			return;
-		var t = svg('text', { x: x(i), y: h + 18, 'font-size': '11', fill: '#888',
-			'text-anchor': k === 0 ? 'start' : k === 1 ? 'middle' : 'end' });
-		t.textContent = formatTime(points[i][0], points[points.length - 1][0] - points[0][0] > 86400);
-		root.appendChild(t);
+	[ [ 2, '1', '0.45' ], [ 1, '2', '1' ] ].forEach(function(series) {
+		charts.runs(points.map(function(p) { return p[series[0]] == null ? null : [ x(p[0]), y(p[series[0]]) ]; }))
+			.forEach(function(r) {
+				root.appendChild(charts.stroke('path', { d: r.length > 1 ? charts.linePath(r) : 'M' + (r[0][0] - 2) + ',' + r[0][1] + 'h4',
+					stroke: '#3d8bfd', 'stroke-opacity': series[2], 'stroke-linejoin': 'round' }, +series[1]));
+			});
 	});
-	return root;
+	return charts.frame({
+		panes: [ { height: h, plot: root, y: [ -20, -40, -60, -70, -80, -100 ].map(function(v) {
+			return { f: f(v), label: v + ' dBm' };
+		}) } ],
+		x: ticks
+	});
 }
 
 /* Rate sparkline from an array of numbers. */
 function sparkline(values, color) {
 	var width = 120, h = 24, max = Math.max.apply(null, values.concat([ 1 ]));
-	var root = svg('svg', { viewBox: '0 0 ' + width + ' ' + h, width: width, height: h });
+	var root = charts.svg('svg', { viewBox: '0 0 ' + width + ' ' + h, width: width, height: h });
 	var d = values.map(function(v, i) {
 		return (i ? 'L' : 'M') + (i * width / Math.max(values.length - 1, 1)) + ',' + (h - v / max * (h - 2));
 	}).join('');
-	root.appendChild(svg('path', { d: d, fill: 'none', stroke: color || '#2f7ef6', 'stroke-width': '1.5' }));
+	root.appendChild(charts.svg('path', { d: d, fill: 'none', stroke: color || '#2f7ef6', 'stroke-width': '1.5' }));
 	return root;
 }
 
@@ -308,7 +313,7 @@ function bar(value, total, color) {
 	]);
 }
 
-/* ---- limits, DNS log, destinations (P4) ---- */
+/* ---- limits, DNS log, destinations ---- */
 
 /* Limit rates are configured in kbit/s. */
 function formatKbps(kbps) {
@@ -327,51 +332,75 @@ function deviceChoices(o, devices) {
 	});
 }
 
-/* Busiest destinations: host or address, traffic, connections. */
-function destinationTable(list, limit) {
-	var total = 0;
-	list.forEach(function(d) { total += d.rx + d.tx; });
-	var rows = list.slice(0, limit || list.length).map(function(d) {
-		return E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td left' }, d.host ? [ E('strong', {}, [ d.host ]), E('br'), E('small', {}, [ d.ip ]) ] : [ d.ip ]),
-			E('td', { 'class': 'td left' }, formatBytes(d.rx)),
-			E('td', { 'class': 'td left' }, formatBytes(d.tx)),
-			E('td', { 'class': 'td left' }, String(d.conns)),
-			E('td', { 'class': 'td left', width: '20%' }, bar(d.rx + d.tx, total))
-		]);
-	});
-	return E('table', { 'class': 'table' }, [
-		E('tr', { 'class': 'tr table-titles' }, [
-			E('th', { 'class': 'th' }, _('Destination')),
-			E('th', { 'class': 'th' }, _('Download')),
-			E('th', { 'class': 'th' }, _('Upload')),
-			E('th', { 'class': 'th' }, _('Connections')),
-			E('th', { 'class': 'th' }, _('Share'))
-		])
-	].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No destinations in this range.'))) ]));
+/* A device's name for sorting: its label, unnamed devices (a bare MAC) after the named ones. */
+function deviceSortKey(d) {
+	var label = deviceLabel(d);
+	return d && label === d.mac ? '\uffff' + label : label;
 }
 
-/* DNS records, newest first; byMac labels the devices (omit to leave the device column out). */
-function dnsTable(records, byMac) {
-	var rows = records.map(function(r) {
-		var result = r.rcode !== 'NOERROR' ? r.rcode : r.answers.length ? r.answers.join(', ') : _('no address');
-		return E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td left', style: 'white-space:nowrap' }, formatTime(r.ts)),
-			byMac ? E('td', { 'class': 'td left' }, [ deviceLabel(byMac[r.mac] || { mac: r.mac }) ]) : E([]),
-			E('td', { 'class': 'td left', style: 'word-break:break-all' }, [ r.name ]),
-			E('td', { 'class': 'td left' }, [ r.type ]),
-			E('td', { 'class': 'td left', style: 'word-break:break-all' }, [ result ])
-		]);
+/*
+ * Busiest destinations: host or address, traffic, connections; opts: { badgeOf(host) puts an app badge first,
+ * id, paged }. Returns the table (routelink/table) with setRows().
+ */
+function destinationTable(list, opts) {
+	opts = opts || {};
+	var total = 0, sum = function(l) {
+		total = 0;
+		l.forEach(function(d) { total += d.rx + d.tx; });
+	};
+	sum(list);
+	var t = tbl.create({
+		id: opts.id || 'destinations',
+		paged: opts.paged,
+		rows: list,
+		sort: [ 3, true ],
+		empty: _('No destinations in this range.'),
+		columns: [
+			{ title: _('Destination'), value: function(d) { return d.host || tbl.ipKey(d.ip); }, render: function(d) {
+				return E('div', { style: 'display:flex;align-items:center' }, [
+					opts.badgeOf ? opts.badgeOf(d.host) : E([]),
+					E('div', { style: 'min-width:0;word-break:break-all' }, d.host ? [ E('strong', {}, [ d.host ]), E('br'), E('small', {}, [ d.ip ]) ] : [ d.ip ])
+				]);
+			} },
+			{ title: _('Download'), desc: true, value: function(d) { return d.rx; }, render: function(d) { return formatBytes(d.rx); } },
+			{ title: _('Upload'), desc: true, value: function(d) { return d.tx; }, render: function(d) { return formatBytes(d.tx); } },
+			{ title: _('Total'), desc: true, value: function(d) { return d.rx + d.tx; }, render: function(d) { return formatBytes(d.rx + d.tx); } },
+			{ title: _('Connections'), desc: true, value: function(d) { return d.conns; }, render: function(d) { return String(d.conns); } },
+			{ title: _('Share'), attrs: { 'class': 'td left', width: '18%' }, render: function(d) { return bar(d.rx + d.tx, total); } }
+		]
 	});
-	return E('table', { 'class': 'table' }, [
-		E('tr', { 'class': 'tr table-titles' }, [
-			E('th', { 'class': 'th' }, _('Time')),
-			byMac ? E('th', { 'class': 'th' }, _('Device')) : E([]),
-			E('th', { 'class': 'th' }, _('Name')),
-			E('th', { 'class': 'th' }, _('Type')),
-			E('th', { 'class': 'th' }, _('Answer'))
-		])
-	].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No lookups in this range.'))) ]));
+	var setRows = t.setRows;
+	t.setRows = function(l) {
+		sum(l || []);
+		return setRows(l);
+	};
+	return t;
+}
+
+/*
+ * Columns of DNS records; byMac labels the devices (omit to leave the device column out), badgeOf(name) puts
+ * an app badge before the name. timeOnly: only the time sorts (records that come a page at a time).
+ */
+function dnsColumns(byMac, badgeOf, timeOnly) {
+	var sortable = function(fn) { return timeOnly ? null : fn; };
+	return [
+		{ title: _('Time'), desc: true, value: function(r) { return r.ts; }, attrs: { 'class': 'td left', style: 'white-space:nowrap' },
+			render: function(r) { return formatTime(r.ts); } },
+		byMac ? { title: _('Device'), value: sortable(function(r) { return deviceSortKey(byMac[r.mac] || { mac: r.mac }); }),
+			render: function(r) { return [ deviceLabel(byMac[r.mac] || { mac: r.mac }) ]; } } : null,
+		{ title: _('Name'), value: sortable(function(r) { return r.name; }), attrs: { 'class': 'td left', style: 'word-break:break-all' },
+			render: function(r) { return badgeOf ? [ badgeOf(r.name), r.name ] : [ r.name ]; } },
+		{ title: _('Type'), value: sortable(function(r) { return r.type; }), render: function(r) { return [ r.type ]; } },
+		{ title: _('Answer'), attrs: { 'class': 'td left', style: 'word-break:break-all' }, render: function(r) {
+			return [ r.rcode !== 'NOERROR' ? r.rcode : r.answers.length ? r.answers.join(', ') : _('no address') ];
+		} }
+	].filter(function(c) { return c; });
+}
+
+/* DNS records, newest first, all on one page (the device popup). */
+function dnsTable(records, byMac, badgeOf) {
+	return tbl.create({ id: 'dns-popup', paged: false, rows: records, sort: [ 0, true ], columns: dnsColumns(byMac, badgeOf),
+		empty: _('No lookups in this range.') }).node;
 }
 
 function csv(rows) {
@@ -394,6 +423,9 @@ function download(name, text) {
 }
 
 return baseclass.extend({
+	/* raised when views need something new from this module; see routelink/cache.js */
+	apiVersion: 2,
+
 	info: callInfo,
 	devices: callDevices,
 	live: callLive,
@@ -413,6 +445,7 @@ return baseclass.extend({
 	dns: callDns,
 	notifyTest: callNotifyTest,
 	notifyStatus: callNotifyStatus,
+	mqttStatus: callMqttStatus,
 	reset: callReset,
 	commit: callCommit,
 	initAction: callInit,
@@ -424,6 +457,10 @@ return baseclass.extend({
 	formatRate: formatRate,
 	formatTime: formatTime,
 	deviceLabel: deviceLabel,
+	deviceSortKey: deviceSortKey,
+	formatRateTick: formatRateTick,
+	RX_COLOR: RX_COLOR,
+	TX_COLOR: TX_COLOR,
 	chart: chart,
 	sparkline: sparkline,
 	bar: bar,
@@ -439,6 +476,7 @@ return baseclass.extend({
 	formatKbps: formatKbps,
 	deviceChoices: deviceChoices,
 	destinationTable: destinationTable,
+	dnsColumns: dnsColumns,
 	dnsTable: dnsTable,
 
 	/* nlbwmon zeroes conntrack counters: offer to stop it. */

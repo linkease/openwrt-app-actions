@@ -3,8 +3,12 @@
 'require poll';
 'require ui';
 'require routelink.common as rl';
+'require routelink.cache as cache';
+'require routelink.insights as ins';
+'require routelink.table as tbl';
 
-var PAGE = 50;
+/* Every device of the range comes at once (the daemon's limit) and is sorted and paged here. */
+var ALL = 500;
 var SPARK = 30; /* live points per device */
 
 function pad(n) {
@@ -23,6 +27,11 @@ function fromInput(value) {
 
 return view.extend({
 	load: function() {
+		var self = this;
+		return cache.check(rl, 'routelink.common', 2).then(function() { return self.loadData(); });
+	},
+
+	loadData: function() {
 		return Promise.all([ rl.info(), rl.devices() ]);
 	},
 
@@ -36,7 +45,7 @@ return view.extend({
 			return E([], [ E('h2', {}, _('Traffic')),
 				E('div', { 'class': 'alert-message notice' }, _('This router is not a gateway, so traffic accounting is off.')) ]);
 
-		this.state = { preset: 'today', start: null, end: null, hours: null, cls: 'internet', sort: 'total', page: 0, tab: 'ranking' };
+		this.state = { preset: 'today', start: null, end: null, hours: null, cls: 'internet', tab: 'ranking' };
 		this.liveSeries = {};
 
 		var presetButtons = rl.PRESETS.map(function(p) {
@@ -49,7 +58,6 @@ return view.extend({
 
 		this.classSelect = E('select', { 'class': 'cbi-input-select', change: function(ev) {
 			self.state.cls = ev.target.value;
-			self.state.page = 0;
 			self.refresh();
 		} }, [
 			E('option', { value: 'internet' }, _('Internet')),
@@ -61,7 +69,8 @@ return view.extend({
 		this.chartBox = E('div');
 		this.notice = E('p', { 'class': 'cbi-section-descr' });
 		this.table = E('div');
-		this.pager = E('div', { style: 'margin-top:8px' });
+		this.rankingTable = this.createRanking();
+		this.liveTable = this.createLive();
 
 		var tabs = E('div', { 'class': 'cbi-tabmenu' }, [
 			E('li', { 'class': 'cbi-tab', 'data-tab': 'ranking' }, E('a', { href: '#', click: function(ev) { ev.preventDefault(); self.setTab('ranking'); } }, _('Ranking'))),
@@ -85,7 +94,7 @@ return view.extend({
 				this.chartBox,
 				this.notice
 			]),
-			E('div', { 'class': 'cbi-section' }, [ tabs, this.table, this.pager ])
+			E('div', { 'class': 'cbi-section' }, [ tabs, this.table ])
 		]);
 
 		var mac = new URLSearchParams(location.search).get('mac');
@@ -105,7 +114,6 @@ return view.extend({
 
 	setPreset: function(id) {
 		this.state.preset = id;
-		this.state.page = 0;
 		this.presetBar.querySelectorAll('button').forEach(function(b) {
 			b.classList.toggle('cbi-button-action', b.getAttribute('data-preset') === id);
 		});
@@ -159,7 +167,7 @@ return view.extend({
 		this.rangeLabel.textContent = '%s – %s%s'.format(rl.formatTime(r[0]), rl.formatTime(r[1]),
 			hours ? ' · ' + _('selected hours only') : '');
 		return Promise.all([
-			rl.summary(r[0], r[1], s.cls, hours, s.sort, PAGE, s.page * PAGE),
+			rl.summary(r[0], r[1], s.cls, hours, 'total', ALL, 0),
 			rl.history(undefined, r[0], r[1], s.cls === 'internet' ? 'internet' : 'all', hours, 300)
 		]).then(function(res) {
 			var sum = res[0], hist = res[1];
@@ -187,55 +195,75 @@ return view.extend({
 		this.tabs.querySelectorAll('li').forEach(function(li) {
 			li.className = li.getAttribute('data-tab') === tab ? 'cbi-tab' : 'cbi-tab-disabled';
 		});
-		this.pager.replaceChildren();
 		if (tab === 'ranking')
 			this.renderRanking();
 		else
 			this.refreshLive();
 	},
 
-	sortHeader: function(key, label) {
+	/* name, IP and MAC of a device for the tables */
+	who: function(mac) {
+		var dev = this.byMac[mac] || { mac: mac };
+		return { dev: dev, label: rl.deviceLabel(dev), ip: dev.ipv4 && dev.ipv4.length ? dev.ipv4[0] : null };
+	},
+
+	createRanking: function() {
 		var self = this;
-		return E('th', { 'class': 'th', style: 'cursor:pointer', click: function() {
-			self.state.sort = key;
-			self.state.page = 0;
-			self.refresh();
-		} }, label + (this.state.sort === key ? ' ▾' : ''));
+		var cell = function(key) { return function(d) { return rl.formatBytes(key ? d[key] : d.rx + d.tx); }; };
+		var bytes = function(key) { return function(d) { return key ? d[key] : d.rx + d.tx; }; };
+		return tbl.create({
+			id: 'traffic-ranking',
+			sort: [ 5, true ],
+			empty: _('No traffic in this range.'),
+			rowAttrs: function(d) { return { style: 'cursor:pointer', click: function() { self.showDevice(d.mac); } }; },
+			columns: [
+				{ title: _('Device'), value: function(d) { return rl.deviceSortKey(self.who(d.mac).dev); }, render: function(d) {
+					return [ E('strong', {}, [ self.who(d.mac).label ]) ];
+				} },
+				{ title: _('IP address'), value: function(d) { return tbl.ipKey(self.who(d.mac).ip); }, render: function(d) {
+					return [ self.who(d.mac).ip || '-' ];
+				} },
+				{ title: 'MAC', value: function(d) { return d.mac.indexOf(':') > 0 ? d.mac.toLowerCase() : null; }, render: function(d) {
+					return E('small', {}, [ d.mac.indexOf(':') > 0 ? d.mac : '-' ]);
+				} },
+				{ title: _('Download'), desc: true, value: bytes('rx'), render: cell('rx') },
+				{ title: _('Upload'), desc: true, value: bytes('tx'), render: cell('tx') },
+				{ title: _('Total'), desc: true, value: bytes(null), render: cell(null) },
+				{ title: _('Share'), attrs: { 'class': 'td left', width: '18%' }, render: function(d) {
+					return rl.bar(d.rx + d.tx, self.summaryData ? self.summaryData.rx + self.summaryData.tx : 0);
+				} }
+			]
+		});
 	},
 
 	renderRanking: function() {
-		var self = this, sum = this.summaryData, s = this.state;
+		var sum = this.summaryData;
 		if (!sum)
 			return;
-		var total = sum.rx + sum.tx;
-		var rows = sum.devices.map(function(d) {
-			var dev = self.byMac[d.mac] || d, label = rl.deviceLabel(dev);
-			var details = (label !== d.mac && d.mac.indexOf(':') > 0 ? [ d.mac ] : [])
-				.concat(dev.ipv4 && dev.ipv4.length ? [ dev.ipv4[0] ] : []);
-			return E('tr', { 'class': 'tr', style: 'cursor:pointer', click: function() { self.showDevice(d.mac); } }, [
-				E('td', { 'class': 'td left' }, [ E('strong', {}, [ label ]), E('br'), E('small', {}, [ details.join(' · ') ]) ]),
-				E('td', { 'class': 'td left' }, rl.formatBytes(d.rx)),
-				E('td', { 'class': 'td left' }, rl.formatBytes(d.tx)),
-				E('td', { 'class': 'td left' }, rl.formatBytes(d.rx + d.tx)),
-				E('td', { 'class': 'td left', width: '20%' }, rl.bar(d.rx + d.tx, total))
-			]);
-		});
-		this.table.replaceChildren(E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Device')),
-				this.sortHeader('rx', _('Download')),
-				this.sortHeader('tx', _('Upload')),
-				this.sortHeader('total', _('Total')),
-				E('th', { 'class': 'th' }, _('Share'))
-			])
-		].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No traffic in this range.'))) ])));
+		this.rankingTable.setRows(sum.devices, true);
+		this.table.replaceChildren(this.rankingTable.node, sum.count > sum.devices.length ? E('p', { 'class': 'cbi-section-descr' },
+			_('Showing the %d busiest of %d devices.').format(sum.devices.length, sum.count)) : E([]));
+	},
 
-		var pages = Math.ceil(sum.count / PAGE);
-		this.pager.replaceChildren();
-		if (pages > 1)
-			for (var i = 0; i < pages; i++)
-				this.pager.appendChild(E('button', { 'class': 'btn cbi-button' + (i === s.page ? ' cbi-button-action' : ''),
-					click: (function(p) { return function() { s.page = p; self.refresh(); }; })(i) }, String(i + 1)));
+	createLive: function() {
+		var self = this;
+		return tbl.create({
+			id: 'traffic-live',
+			sort: [ 2, true ],
+			empty: _('No traffic right now.'),
+			rowAttrs: function(d) { return { style: 'cursor:pointer', click: function() { self.showDevice(d.mac); } }; },
+			columns: [
+				{ title: _('Device'), value: function(d) { return rl.deviceSortKey(self.byMac[d.mac] || d); }, render: function(d) {
+					return [ rl.deviceLabel(self.byMac[d.mac] || d) ];
+				} },
+				{ title: _('IP address'), value: function(d) { return tbl.ipKey(self.who(d.mac).ip); }, render: function(d) {
+					return [ self.who(d.mac).ip || '-' ];
+				} },
+				{ title: _('Download'), desc: true, value: function(d) { return d.rx_rate; }, render: function(d) { return '↓ ' + rl.formatRate(d.rx_rate); } },
+				{ title: _('Upload'), desc: true, value: function(d) { return d.tx_rate; }, render: function(d) { return '↑ ' + rl.formatRate(d.tx_rate); } },
+				{ title: _('Last minute'), render: function(d) { return rl.sparkline(self.liveSeries[d.mac] || []); } }
+			]
+		});
 	},
 
 	refreshLive: function() {
@@ -258,21 +286,11 @@ return view.extend({
 			});
 			if (self.state.tab !== 'live')
 				return;
-			var rows = l.devices.map(function(d) {
-				return E('tr', { 'class': 'tr', style: 'cursor:pointer', click: function() { self.showDevice(d.mac); } }, [
-					E('td', { 'class': 'td left' }, [ rl.deviceLabel(self.byMac[d.mac] || d) ]),
-					E('td', { 'class': 'td left' }, '↓ ' + rl.formatRate(d.rx_rate)),
-					E('td', { 'class': 'td left' }, '↑ ' + rl.formatRate(d.tx_rate)),
-					E('td', { 'class': 'td left' }, rl.sparkline(self.liveSeries[d.mac] || []))
-				]);
-			});
+			self.liveTable.setRows(l.devices);
 			self.table.replaceChildren(
 				E('p', {}, '%s: ↓ %s ↑ %s · %d %s'.format(_('WAN'), rl.formatRate(l.wan.rx_rate), rl.formatRate(l.wan.tx_rate),
 					l.online, _('devices online'))),
-				E('table', { 'class': 'table' }, [
-					E('tr', { 'class': 'tr table-titles' }, [ E('th', { 'class': 'th' }, _('Device')), E('th', { 'class': 'th' }, _('Download')),
-						E('th', { 'class': 'th' }, _('Upload')), E('th', { 'class': 'th' }, _('Last minute')) ])
-				].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No traffic right now.'))) ])));
+				self.liveTable.node);
 		});
 	},
 
@@ -289,11 +307,12 @@ return view.extend({
 			access ? L.resolveDefault(rl.dns(mac, r[0], r[1], undefined, 20, 0), { count: 0, records: [] }) : null
 		]).then(function(res) {
 			var h = res[0], ev = res[1].events || [], dest = res[2] && res[2].destinations || [], dns = res[3];
+			var badgeOf = function(host) { return ins.badge(ins.serviceOf(host), host ? ins.siteOf(host) : '?'); };
 			var accessNodes = !access ? [] : !self.info.dns_enabled && !dest.length && !(dns && dns.count) ?
 				[ E('h4', {}, _('Destinations and DNS lookups')),
 					E('p', {}, [ _('DNS logging is off.') + ' ', E('a', { href: L.url('admin/services/routelink/access') }, _('Access log')) ]) ] :
-				[ E('h4', {}, _('Destinations')), rl.destinationTable(dest),
-					E('h4', {}, _('Latest DNS lookups')), rl.dnsTable(dns.records || []),
+				[ E('h4', {}, _('Destinations')), rl.destinationTable(dest, { badgeOf: badgeOf, paged: false }).node,
+					E('h4', {}, _('Latest DNS lookups')), rl.dnsTable(dns.records || [], null, badgeOf),
 					E('p', {}, E('a', { href: L.url('admin/services/routelink/access') }, _('Access log'))) ];
 			var rx = 0, tx = 0, peak = 0;
 			h.points.forEach(function(p) {
