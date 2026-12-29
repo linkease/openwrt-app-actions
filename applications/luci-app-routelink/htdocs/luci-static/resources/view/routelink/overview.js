@@ -3,11 +3,17 @@
 'require poll';
 'require ui';
 'require routelink.common as rl';
+'require routelink.cache as cache';
 
 var WINDOW = 60; /* live points kept for the WAN chart (2 s each) */
 
 return view.extend({
 	load: function() {
+		var self = this;
+		return cache.check(rl, 'routelink.common', 2).then(function() { return self.loadData(); });
+	},
+
+	loadData: function() {
 		var now = new Date(), today = rl.resolvePreset('today', now);
 		return Promise.all([
 			rl.info(),
@@ -45,22 +51,23 @@ return view.extend({
 				status
 			]);
 
-		var rates = [], wanNow = E('span', {}, '-');
-		var chartBox = E('div', {}, rl.chart([], 2));
+		var rates = [], online = E('small', { style: 'font-weight:normal' });
+		var chartBox = E('div', {}, rl.chart([], 2, 140, { domain: [ 0, WINDOW * 2 ] }));
 		var live = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, [ _('WAN now') + ' ', wanNow ]),
+			E('h3', {}, [ _('WAN now') + ' ', online ]),
 			chartBox,
-			E('p', { 'class': 'cbi-section-descr' }, _('Blue: download, orange: upload. Updated every 2 seconds.'))
+			E('p', { 'class': 'cbi-section-descr' }, _('Updated every 2 seconds.'))
 		]);
 
 		poll.add(function() {
 			return rl.live().then(function(l) {
 				rates.push([ l.ts, l.wan.rx_rate * 2, l.wan.tx_rate * 2 ]);
-				if (rates.length > WINDOW)
+				while (rates.length && rates[0][0] < l.ts - WINDOW * 2)
 					rates.shift();
-				wanNow.textContent = '↓ %s   ↑ %s   %d %s'.format(rl.formatRate(l.wan.rx_rate), rl.formatRate(l.wan.tx_rate),
-					l.online, _('devices online'));
-				chartBox.replaceChildren(rl.chart(rates, 2, 120));
+				online.textContent = '%d %s'.format(l.online, _('devices online'));
+				/* a fixed two-minute window that scrolls, newest on the right */
+				chartBox.replaceChildren(rl.chart(rates, 2, 140, { domain: [ l.ts - WINDOW * 2, l.ts ],
+					values: [ rl.formatRate(l.wan.rx_rate), rl.formatRate(l.wan.tx_rate) ] }));
 			});
 		}, 2);
 

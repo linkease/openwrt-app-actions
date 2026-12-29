@@ -5,8 +5,10 @@
 'require uci';
 'require ui';
 'require routelink.common as rl';
+'require routelink.cache as cache';
+'require routelink.table as tbl';
 
-/* Speed limits and data quotas (P4): the rules in UCI, the quotas' current use, letting a device through. */
+/* Speed limits and data quotas: the rules in UCI, the quotas' current use, letting a device through. */
 
 var WEEKDAYS = [
 	[ 'mon', _('Mon') ], [ 'tue', _('Tue') ], [ 'wed', _('Wed') ], [ 'thu', _('Thu') ],
@@ -57,6 +59,11 @@ function rateOption(s, name, title) {
 
 return view.extend({
 	load: function() {
+		var self = this;
+		return cache.check(rl, 'routelink.common', 2).then(function() { return self.loadData(); });
+	},
+
+	loadData: function() {
 		return Promise.all([
 			rl.info(),
 			L.resolveDefault(rl.devices(), []),
@@ -69,37 +76,41 @@ return view.extend({
 		var self = this;
 		if (!quotas.length)
 			return E('p', { 'class': 'cbi-section-descr' }, _('No quota is set up.'));
-		return E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Device')),
-				E('th', { 'class': 'th' }, _('Period')),
-				E('th', { 'class': 'th' }, _('Used')),
-				E('th', { 'class': 'th' }, _('State')),
-				E('th', { 'class': 'th' }, '')
-			])
-		].concat(quotas.map(function(q) {
-			var state = E('span', { style: 'color:' + (STATE_COLORS[q.state] || 'inherit') }, [ STATES[q.state] || q.state ]);
-			var actions = [];
-			if (q.state === 'exceeded' || q.state === 'warned')
-				actions.push(
-					E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'allow', q.section, 'hour') },
-						_('Let through for an hour')), ' ',
-					E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'allow', q.section, 'period') },
-						_('Until the period ends')));
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td left' }, [ rl.deviceLabel(self.byMac[q.mac] || { mac: q.mac }) ]),
-				E('td', { 'class': 'td left' }, [ '%s · %s – %s'.format(PERIODS[q.period] || q.period,
-					rl.formatTime(q.period_start), rl.formatTime(q.period_end)) ]),
-				E('td', { 'class': 'td left', style: 'min-width:160px' }, [
-					'%s / %s (%s%%)'.format(rl.formatBytes(q.used), rl.formatBytes(q.limit), q.pct), rl.bar(Math.min(q.used, q.limit), q.limit,
-						STATE_COLORS[q.state])
-				]),
-				E('td', { 'class': 'td left' }, q.state === 'allowed' ?
-					[ state, E('br'), E('small', {}, _('until %s').format(rl.formatTime(q.allow_until))) ] :
-					[ state, E('br'), E('small', {}, q.action === 'limit' ? _('then slowed down') : _('then cut off')) ]),
-				E('td', { 'class': 'td right' }, actions)
-			]);
-		})));
+		var dev = function(q) { return self.byMac[q.mac] || { mac: q.mac }; };
+		if (!this.quotaTable)
+			this.quotaTable = tbl.create({
+				id: 'quotas',
+				columns: [
+					{ title: _('Device'), value: function(q) { return rl.deviceSortKey(dev(q)); }, render: function(q) { return [ rl.deviceLabel(dev(q)) ]; } },
+					{ title: 'MAC', value: function(q) { return String(q.mac).toLowerCase(); }, render: function(q) { return E('small', {}, [ q.mac ]); } },
+					{ title: _('Period'), value: function(q) { return q.period_end; }, render: function(q) {
+						return [ '%s · %s – %s'.format(PERIODS[q.period] || q.period, rl.formatTime(q.period_start), rl.formatTime(q.period_end)) ];
+					} },
+					{ title: _('Used'), desc: true, value: function(q) { return q.used; }, attrs: { 'class': 'td left', style: 'min-width:160px' },
+						render: function(q) {
+							return [ '%s / %s (%s%%)'.format(rl.formatBytes(q.used), rl.formatBytes(q.limit), q.pct),
+								rl.bar(Math.min(q.used, q.limit), q.limit, STATE_COLORS[q.state]) ];
+						} },
+					{ title: _('State'), value: function(q) { return STATES[q.state] || q.state; }, render: function(q) {
+						var state = E('span', { style: 'color:' + (STATE_COLORS[q.state] || 'inherit') }, [ STATES[q.state] || q.state ]);
+						return q.state === 'allowed' ?
+							[ state, E('br'), E('small', {}, _('until %s').format(rl.formatTime(q.allow_until))) ] :
+							[ state, E('br'), E('small', {}, q.action === 'limit' ? _('then slowed down') : _('then cut off')) ];
+					} },
+					{ title: '', attrs: { 'class': 'td right' }, render: function(q) {
+						if (q.state !== 'exceeded' && q.state !== 'warned')
+							return '';
+						return [
+							E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'allow', q.section, 'hour') },
+								_('Let through for an hour')), ' ',
+							E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'allow', q.section, 'period') },
+								_('Until the period ends'))
+						];
+					} }
+				]
+			});
+		this.quotaTable.setRows(quotas);
+		return this.quotaTable.node;
 	},
 
 	allow: function(section, until) {

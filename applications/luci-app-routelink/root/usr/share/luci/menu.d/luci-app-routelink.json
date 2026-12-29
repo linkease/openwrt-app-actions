@@ -94,6 +94,15 @@
 		}
 	},
 
+	"admin/services/routelink/homeassistant": {
+		"title": "Home Assistant",
+		"order": 8,
+		"action": {
+			"type": "view",
+			"path": "routelink/homeassistant"
+		}
+	},
+
 	"admin/services/routelink/settings": {
 		"title": "Settings",
 		"order": 9,

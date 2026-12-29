@@ -3,8 +3,11 @@
 'require poll';
 'require ui';
 'require routelink.common as rl';
+'require routelink.cache as cache';
+'require routelink.chart as charts';
+'require routelink.table as tbl';
 
-/* Latency to the probe targets, the outage log and the router-side speed test (P3). */
+/* Latency to the probe targets, the outage log and the router-side speed test. */
 
 var RANGES = [
 	[ 3600, _('1 hour') ],
@@ -16,15 +19,6 @@ var RANGES = [
 ];
 var POINTS = 240;
 var COLORS = [ '#2f7ef6', '#f39c12', '#2e9e44', '#8e44ad', '#16a085', '#c0392b', '#7f8c8d', '#d35400', '#2c3e50' ];
-var SVGNS = 'http://www.w3.org/2000/svg';
-
-function svg(tag, attrs) {
-	var el = document.createElementNS(SVGNS, tag);
-	for (var k in attrs)
-		el.setAttribute(k, attrs[k]);
-	return el;
-}
-
 function ms(v) {
 	return v == null ? '-' : (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms';
 }
@@ -66,82 +60,73 @@ function targetLabel(t) {
  * strip of loss bars, outages shaded. series: [ { color, points: [ [ts, avg, max, loss] ] } ].
  */
 function latencyChart(series, outages, start, end) {
-	var width = 800, h = 170, lossH = 36, gap = 6, pad = 26, top = h + gap + lossH;
-	var root = svg('svg', { viewBox: '0 0 ' + width + ' ' + (top + pad), width: '100%', preserveAspectRatio: 'none',
-		style: 'max-height:' + (top + pad) + 'px' });
+	var h = 170, lossH = 36, W = charts.W;
 	var pts = series.length ? series[0].points : [];
-	var n = Math.max(pts.length, 2);
 	var t0 = pts.length ? pts[0][0] : start, t1 = pts.length > 1 ? pts[pts.length - 1][0] : end;
-	var x = function(i) { return i * width / (n - 1); };
-	var xt = function(ts) { return Math.max(0, Math.min(width, (ts - t0) / Math.max(t1 - t0, 1) * width)); };
+	var span = Math.max(t1 - t0, 1), step = pts.length > 1 ? span / (pts.length - 1) : span;
+	var f = function(ts) { return Math.max(0, Math.min(1, (ts - t0) / span)); };
+	var x = function(ts) { return f(ts) * W; };
+	var slot = Math.max(step / span * W, 1.5);
+	var ticks = charts.timeTicks(t0, t1, 6).map(function(k) { return { f: f(k.t), label: k.label }; });
 
 	/* scale: the averages decide, a spike of the worst round trip is cut at the top */
-	var scale = 5;
+	var max = 5;
 	series.forEach(function(s) {
-		s.points.forEach(function(p) { if (p[1] != null) scale = Math.max(scale, p[1] * 1.5); });
+		s.points.forEach(function(p) { if (p[1] != null) max = Math.max(max, p[1] * 1.5); });
 	});
-	var y = function(v) { return h - Math.min(v, scale) / scale * (h - 6); };
+	var scale = charts.niceScale(max, 4);
+	var y = function(v) { return h - Math.min(v, scale.top) / scale.top * h; };
 
-	outages.forEach(function(o) {
-		var a = xt(o.start), b = xt(o.end);
-		root.appendChild(svg('rect', { x: a, y: 0, width: Math.max(b - a, 2), height: top, fill: '#d9534f', 'fill-opacity': '0.12' }));
+	var plot = charts.plot(h), loss = charts.plot(lossH);
+	[ [ plot, h ], [ loss, lossH ] ].forEach(function(pane) {
+		charts.vLines(pane[0], pane[1], ticks.map(function(k) { return k.f; }));
+		outages.forEach(function(o) {
+			var a = x(o.start), b = x(o.end);
+			pane[0].appendChild(charts.svg('rect', { x: a, y: 0, width: Math.max(b - a, 2), height: pane[1], fill: '#d9534f', 'fill-opacity': '0.15' }));
+		});
 	});
+	charts.gridLines(plot, h, scale.ticks.map(function(v) { return v / scale.top; }));
+	charts.gridLines(loss, lossH, [ 0 ]);
 	pts.forEach(function(p, i) {
 		var none = series.every(function(s) { return s.points[i] && s.points[i][3] == null; });
 		if (none)
-			root.appendChild(svg('rect', { x: x(i) - width / n / 2, y: 0, width: width / n, height: h, fill: '#888', 'fill-opacity': '0.10' }));
+			plot.appendChild(charts.svg('rect', { x: x(p[0]) - slot / 2, y: 0, width: slot, height: h, fill: 'currentColor', 'fill-opacity': '0.06' }));
 	});
-
-	root.appendChild(svg('line', { x1: 0, x2: width, y1: y(scale / 2), y2: y(scale / 2),
-		stroke: '#888', 'stroke-opacity': '0.25', 'stroke-dasharray': '4 4' }));
-	var half = svg('text', { x: 4, y: y(scale / 2) - 2, 'font-size': '10', fill: '#888' });
-	half.textContent = ms(scale / 2);
-	root.appendChild(half);
 	series.forEach(function(s) {
-		var lines = series.length === 1 ? [ [ 2, '1', '0.35' ], [ 1, '2', '1' ] ] : [ [ 1, '1.5', '1' ] ];
+		var lines = series.length === 1 ? [ [ 2, 1, '0.35' ], [ 1, 2, '1' ] ] : [ [ 1, 1.5, '1' ] ];
 		lines.forEach(function(l) {
-			var d = '', open = false;
-			s.points.forEach(function(p, i) {
-				if (p[l[0]] == null) {
-					open = false;
-					return;
-				}
-				d += (open ? 'L' : 'M') + x(i) + ',' + y(p[l[0]]);
-				open = true;
+			charts.runs(s.points.map(function(p) { return p[l[0]] == null ? null : [ x(p[0]), y(p[l[0]]) ]; })).forEach(function(r) {
+				plot.appendChild(charts.stroke('path', { d: r.length > 1 ? charts.linePath(r) : 'M' + (r[0][0] - 2) + ',' + r[0][1] + 'h4',
+					stroke: s.color, 'stroke-opacity': l[2], 'stroke-linejoin': 'round' }, l[1]));
 			});
-			root.appendChild(svg('path', { d: d, fill: 'none', stroke: s.color, 'stroke-width': l[1], 'stroke-opacity': l[2] }));
 		});
 	});
 
 	/* loss: the worst of the shown targets per point */
-	root.appendChild(svg('line', { x1: 0, x2: width, y1: top, y2: top, stroke: '#888', 'stroke-opacity': '0.4' }));
 	pts.forEach(function(p, i) {
-		var loss = 0;
-		series.forEach(function(s) { if (s.points[i] && s.points[i][3] > loss) loss = s.points[i][3]; });
-		if (loss > 0)
-			root.appendChild(svg('rect', { x: x(i) - width / n / 2, y: top - lossH * loss / 100, width: Math.max(width / n, 1.5),
-				height: lossH * loss / 100, fill: '#d9534f' }));
+		var worst = 0;
+		series.forEach(function(s) { if (s.points[i] && s.points[i][3] > worst) worst = s.points[i][3]; });
+		if (worst > 0)
+			loss.appendChild(charts.svg('rect', { x: x(p[0]) - slot / 2, y: lossH - lossH * worst / 100, width: slot,
+				height: lossH * worst / 100, fill: '#d9534f' }));
 	});
 
-	var label = svg('text', { x: 4, y: 12, 'font-size': '11', fill: '#888' });
-	label.textContent = ms(scale);
-	root.appendChild(label);
-	var lossLabel = svg('text', { x: 4, y: h + gap + 11, 'font-size': '11', fill: '#888' });
-	lossLabel.textContent = _('Loss');
-	root.appendChild(lossLabel);
-	[ 0, Math.floor((pts.length - 1) / 2), pts.length - 1 ].forEach(function(i, k) {
-		if (!pts[i])
-			return;
-		var t = svg('text', { x: x(i), y: top + 18, 'font-size': '11', fill: '#888',
-			'text-anchor': k === 0 ? 'start' : k === 1 ? 'middle' : 'end' });
-		t.textContent = rl.formatTime(pts[i][0], t1 - t0 > 86400);
-		root.appendChild(t);
+	return charts.frame({
+		panes: [
+			{ height: h, plot: plot, y: scale.ticks.map(function(v) { return { f: v / scale.top, label: ms(v) }; }) },
+			{ height: lossH, plot: loss, y: [ { f: 1, label: '100%' }, { f: 0.5, label: _('Loss') } ] }
+		],
+		x: ticks
 	});
-	return root;
 }
 
 return view.extend({
 	load: function() {
+		var self = this;
+		return cache.check(rl, 'routelink.common', 2).then(function() { return self.loadData(); });
+	},
+
+	loadData: function() {
 		return Promise.all([ rl.info(), L.resolveDefault(rl.speedtestStatus(), null) ]);
 	},
 
@@ -262,49 +247,61 @@ return view.extend({
 		lat.summary.forEach(function(s) { sum[s.target] = s; });
 		var rows = lat.targets.map(function(t) {
 			var s = sum[t.id] || {};
-			var loss = s.sent ? s.lost / s.sent * 100 : null;
-			return E('tr', { 'class': 'tr', style: 'cursor:pointer' + (self.state.selected === t.id ? ';font-weight:bold' : ''),
-				click: function() {
-					self.state.selected = self.state.selected === t.id ? null : t.id;
-					self.renderLatency(lat, out, start, end);
-				} }, [
-				E('td', { 'class': 'td' }, [ E('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:6px;background:' + color[t.id] }),
-					targetLabel(t) ]),
-				E('td', { 'class': 'td' }, ms(s.avg_ms)),
-				E('td', { 'class': 'td' }, ms(s.max_ms)),
-				E('td', { 'class': 'td', style: loss >= 1 ? 'color:#d9534f' : '' }, pct(loss)),
-				E('td', { 'class': 'td' }, s.sent != null ? String(s.sent) : '-')
-			]);
+			return { t: t, s: s, loss: s.sent ? s.lost / s.sent * 100 : null };
 		});
+		if (!this.targetTable)
+			this.targetTable = tbl.create({
+				id: 'latency-targets',
+				empty: _('No targets yet.'),
+				rowAttrs: function(r) {
+					return { style: 'cursor:pointer' + (self.state.selected === r.t.id ? ';font-weight:bold' : ''), click: function() {
+						self.state.selected = self.state.selected === r.t.id ? null : r.t.id;
+						self.renderLatency(self.lastLat, self.lastOut, self.lastStart, self.lastEnd);
+					} };
+				},
+				columns: [
+					{ title: _('Target'), value: function(r) { return r.t.kind === 'gateway' ? '' : tbl.ipKey(r.t.ip); }, render: function(r) {
+						return [ E('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:6px;background:' +
+							self.colorOf[r.t.id] }), targetLabel(r.t) ];
+					} },
+					{ title: _('Average'), desc: true, value: function(r) { return r.s.avg_ms; }, render: function(r) { return ms(r.s.avg_ms); } },
+					{ title: _('Worst'), desc: true, value: function(r) { return r.s.max_ms; }, render: function(r) { return ms(r.s.max_ms); } },
+					{ title: _('Loss'), desc: true, value: function(r) { return r.loss; }, attrs: function(r) {
+						return { 'class': 'td left', style: r.loss >= 1 ? 'color:#d9534f' : '' };
+					}, render: function(r) { return pct(r.loss); } },
+					{ title: _('Probes'), desc: true, value: function(r) { return r.s.sent; }, render: function(r) {
+						return r.s.sent != null ? String(r.s.sent) : '-';
+					} }
+				]
+			});
+		this.colorOf = color;
+		this.lastLat = lat;
+		this.lastOut = out;
+		this.lastStart = start;
+		this.lastEnd = end;
+		this.targetTable.setRows(rows);
 		this.targetBox.replaceChildren(E([], [
-			E('table', { 'class': 'table' }, [
-				E('tr', { 'class': 'tr table-titles' }, [
-					E('th', { 'class': 'th' }, _('Target')),
-					E('th', { 'class': 'th' }, _('Average')),
-					E('th', { 'class': 'th' }, _('Worst')),
-					E('th', { 'class': 'th' }, _('Loss')),
-					E('th', { 'class': 'th' }, _('Probes'))
-				])
-			].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No targets yet.'))) ])),
+			this.targetTable.node,
 			E('p', { 'class': 'cbi-section-descr' }, [ _('Click a target to show only its curve (with its worst round trip).') + ' ',
 				E('a', { href: L.url('admin/services/routelink/settings') }, _('Change the targets')) ])
 		]));
 
-		this.outageBox.replaceChildren(E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Start')),
-				E('th', { 'class': 'th' }, _('End')),
-				E('th', { 'class': 'th' }, _('Duration')),
-				E('th', { 'class': 'th' }, _('Cause'))
-			])
-		].concat(out.outages.length ? out.outages.map(function(o) {
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, rl.formatTime(o.start)),
-				E('td', { 'class': 'td' }, o.ongoing ? E('strong', { style: 'color:#d9534f' }, _('Ongoing')) : rl.formatTime(o.end)),
-				E('td', { 'class': 'td' }, rl.formatDuration(o.duration)),
-				E('td', { 'class': 'td' }, [ CAUSES[o.cause] || o.cause ])
-			]);
-		}) : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No outages in this range.'))) ])));
+		if (!this.outageTable)
+			this.outageTable = tbl.create({
+				id: 'latency-outages',
+				sort: [ 0, true ],
+				empty: _('No outages in this range.'),
+				columns: [
+					{ title: _('Start'), desc: true, value: function(o) { return o.start; }, render: function(o) { return rl.formatTime(o.start); } },
+					{ title: _('End'), desc: true, value: function(o) { return o.ongoing ? Infinity : o.end; }, render: function(o) {
+						return o.ongoing ? E('strong', { style: 'color:#d9534f' }, _('Ongoing')) : rl.formatTime(o.end);
+					} },
+					{ title: _('Duration'), desc: true, value: function(o) { return o.duration; }, render: function(o) { return rl.formatDuration(o.duration); } },
+					{ title: _('Cause'), value: function(o) { return CAUSES[o.cause] || o.cause; }, render: function(o) { return [ CAUSES[o.cause] || o.cause ]; } }
+				]
+			});
+		this.outageTable.setRows(out.outages, true);
+		this.outageBox.replaceChildren(this.outageTable.node);
 	},
 
 	/* ---- speed test ---- */
@@ -325,28 +322,23 @@ return view.extend({
 			E('a', { href: L.url('admin/services/routelink/settings') }, _('Choose the server'))
 		]));
 
-		var rows = (st.results || []).map(function(r) {
-			return E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, rl.formatTime(r.ts)),
-				E('td', { 'class': 'td' }, [ r.server || 'Cloudflare' ]),
-				E('td', { 'class': 'td' }, ms(r.latency_ms)),
-				E('td', { 'class': 'td' }, ms(r.jitter_ms)),
-				E('td', { 'class': 'td' }, bps(r.down_bps)),
-				E('td', { 'class': 'td' }, bps(r.up_bps)),
-				E('td', { 'class': 'td' }, r.error ? E('span', { style: 'color:#d9534f' }, [ r.error ]) : '')
-			]);
-		});
-		this.speedHistory.replaceChildren(E('table', { 'class': 'table' }, [
-			E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th' }, _('Time')),
-				E('th', { 'class': 'th' }, _('Server')),
-				E('th', { 'class': 'th' }, _('Latency')),
-				E('th', { 'class': 'th' }, _('Jitter')),
-				E('th', { 'class': 'th' }, _('Download')),
-				E('th', { 'class': 'th' }, _('Upload')),
-				E('th', { 'class': 'th' }, '')
-			])
-		].concat(rows.length ? rows : [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td' }, _('No speed tests yet.'))) ])));
+		if (!this.speedTable)
+			this.speedTable = tbl.create({
+				id: 'latency-speedtests',
+				sort: [ 0, true ],
+				empty: _('No speed tests yet.'),
+				columns: [
+					{ title: _('Time'), desc: true, value: function(r) { return r.ts; }, render: function(r) { return rl.formatTime(r.ts); } },
+					{ title: _('Server'), value: function(r) { return r.server || 'Cloudflare'; }, render: function(r) { return [ r.server || 'Cloudflare' ]; } },
+					{ title: _('Latency'), value: function(r) { return r.latency_ms; }, render: function(r) { return ms(r.latency_ms); } },
+					{ title: _('Jitter'), value: function(r) { return r.jitter_ms; }, render: function(r) { return ms(r.jitter_ms); } },
+					{ title: _('Download'), desc: true, value: function(r) { return r.down_bps; }, render: function(r) { return bps(r.down_bps); } },
+					{ title: _('Upload'), desc: true, value: function(r) { return r.up_bps; }, render: function(r) { return bps(r.up_bps); } },
+					{ title: '', render: function(r) { return r.error ? E('span', { style: 'color:#d9534f' }, [ r.error ]) : ''; } }
+				]
+			});
+		this.speedTable.setRows(st.results || []);
+		this.speedHistory.replaceChildren(this.speedTable.node);
 
 		/* a test started elsewhere (the app) is followed too */
 		if (st.running && st.current != null && !running)

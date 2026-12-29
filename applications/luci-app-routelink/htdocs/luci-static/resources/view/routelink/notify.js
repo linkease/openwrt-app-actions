@@ -4,8 +4,9 @@
 'require uci';
 'require ui';
 'require routelink.common as rl';
+'require routelink.cache as cache';
 
-/* Push messages (P4): channels, what they get, a test message, the last error of each. */
+/* Push messages: channels, what they get, a test message, the last error of each. */
 
 var TYPES = [
 	[ 'webhook', _('Webhook') ],
@@ -34,6 +35,11 @@ function typeLabel(type) {
 
 return view.extend({
 	load: function() {
+		var self = this;
+		return cache.check(rl, 'routelink.common', 2).then(function() { return self.loadData(); });
+	},
+
+	loadData: function() {
 		return Promise.all([
 			rl.info(),
 			L.resolveDefault(rl.notifyStatus(), { channels: [] }),
@@ -204,6 +210,22 @@ return view.extend({
 		};
 		o = s.option(form.Flag, 'watch', _('Watch'));
 		o.editable = true;
+		/* what watching reports: coming home and leaving, each on by default (routelinkd's defaults) */
+		o = s.option(form.Flag, 'arrive', _('Arrival'));
+		o.editable = true;
+		o.default = '1';
+		o.depends('watch', '1');
+		o = s.option(form.Flag, 'leave', _('Leave'));
+		o.editable = true;
+		o.default = '1';
+		o.depends('watch', '1');
+		o = s.option(form.ListValue, 'leave_after', _('Gone after'));
+		o.editable = true;
+		[ 300, 600, 1200, 1800, 3600 ].forEach(function(sec) {
+			o.value(String(sec), _('%d min').format(sec / 60));
+		});
+		o.default = '600';
+		o.depends('watch', '1');
 		o = s.option(form.Flag, 'trusted', _('Trusted'));
 		o.editable = true;
 
