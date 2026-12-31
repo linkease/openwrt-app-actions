@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "fail2banop",
+  "name": "Fail2Ban 防护",
+  "desktop": {
+    "mode": "builtin",
+    "component": "LuciContainer",
+    "props": { "initialPath": "/cgi-bin/luci/admin/services/fail2banop" }
+  },
+  "standalone": { "url": "/cgi-bin/luci/admin/services/fail2banop" },
+  "capabilities": [ "openwrt", "luci", "network" ],
+  "categories": [ "network", "service" ]
+}

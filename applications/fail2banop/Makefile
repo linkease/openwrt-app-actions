@@ -7,28 +7,14 @@
 
 include $(TOPDIR)/rules.mk
 
-PKG_ARCH_FAIL2BANOP:=$(ARCH)
-
 PKG_NAME:=fail2banop
-# use PKG_SOURCE_DATE instead of PKG_VERSION for compitable
-PKG_SOURCE_DATE:=1.0.1
-PKG_RELEASE:=6
-ARCH_HEXCODE:=
-ifeq ($(ARCH),x86_64)
-ARCH_HEXCODE=8664
-else ifeq ($(ARCH),aarch64)
-ARCH_HEXCODE=aa64
-else ifeq ($(ARCH),arm)
-ARCH_HEXCODE=aa32
-else ifeq ($(ARCH),mipsel)
-ARCH_HEXCODE=1b0c
-endif
-PKG_SOURCE_VERSION:=$(ARCH_HEXCODE)
-PKG_SOURCE:=$(PKG_NAME)-binary-$(PKG_SOURCE_DATE).tar.gz
-PKG_SOURCE_URL:=https://github.com/linkease/fail2ban-openwrt/releases/download/v${PKG_SOURCE_DATE}/
-PKG_HASH:=9460debf3025dc6519ce393a405bf5dc00f1396aa698f94f768ca467a5025537
+PKG_VERSION:=1.0.2
+PKG_RELEASE:=1
+PKG_SOURCE:=$(PKG_NAME)-binary-$(PKG_VERSION).tar.gz
+PKG_SOURCE_URL:=https://github.com/linkease/fail2ban-openwrt/releases/download/v$(PKG_VERSION)/
+PKG_HASH:=3cbe327d31344d4609d09908e38c428db009abd8f4d45648ad31bad6e6a49004
 
-PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-binary-$(PKG_SOURCE_DATE)
+PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-binary-$(PKG_VERSION)
 
 PKG_BUILD_PARALLEL:=1
 PKG_USE_MIPS16:=0
@@ -39,7 +25,7 @@ define Package/$(PKG_NAME)
 	SECTION:=net
 	CATEGORY:=Network
 	TITLE:=fail2banop - Auto ban ip if the login is failed
-	PKGARCH:=all
+	DEPENDS:=+firewall4 +nftables-json
 	URL:=https://github.com/linkease/fail2ban-openwrt
 endef
 
@@ -69,7 +55,7 @@ endef
 define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/usr/sbin
 	$(INSTALL_DIR) $(1)/usr/share/nftables.d/chain-pre/input $(1)/usr/share/nftables.d/table-post
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/fail2ban_op_bin.$(PKG_ARCH_FAIL2BANOP) $(1)/usr/sbin/fail2ban_op_bin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/fail2ban_op_bin.$(ARCH) $(1)/usr/sbin/fail2ban_op_bin
 	$(INSTALL_CONF) ./files/fail2banop.config $(1)/etc/config/fail2banop
 	$(INSTALL_BIN) ./files/fail2banop.init $(1)/etc/init.d/fail2banop
 	$(INSTALL_BIN) ./files/fail2banop.uci-default $(1)/etc/uci-defaults/fail2banop

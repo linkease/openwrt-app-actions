@@ -1,0 +1,8 @@
+{
+  "admin/services/fail2banop": {
+    "title": "Fail2Ban 防护",
+    "order": 80,
+    "action": { "type": "view", "path": "fail2banop/main" },
+    "depends": { "acl": [ "luci-app-fail2banop" ] }
+  }
+}

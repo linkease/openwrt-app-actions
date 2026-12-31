@@ -1,0 +1,15 @@
+{
+  "luci-app-fail2banop": {
+    "description": "Manage Fail2Ban OpenWrt",
+    "read": {
+      "uci": [ "fail2banop" ]
+    },
+    "write": {
+      "uci": [ "fail2banop" ],
+      "file": {
+        "/etc/init.d/fail2banop": [ "exec" ],
+        "/usr/sbin/fail2ban_op_bin": [ "exec" ]
+      }
+    }
+  }
+}

@@ -13,6 +13,7 @@ if ! nft -t list chain inet fw4 input 2>/dev/null | grep -qF 'ip saddr @fail2ban
 fi
 
 /etc/init.d/fail2banop enable
+/etc/init.d/fail2banop start
 
 exit 0
 
